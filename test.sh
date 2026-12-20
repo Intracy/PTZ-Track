@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+mkdir -p .build
+clang -std=c11 -Wall -Wextra -Werror -ISources Tests/Rules.c Sources/Tracking.c -o .build/rules
+.build/rules
+bash build.sh decode
+for codec in libx264 libx265; do
+    ffmpeg -y -nostdin -loglevel error -f lavfi -i testsrc2=size=640x360:rate=15 -t 1 -c:v "$codec" -threads 2 ".build/$codec.mp4" 2>".build/$codec.log" || { cat ".build/$codec.log"; exit 1; }
+    .build/decode ".build/$codec.mp4"
+done
+bash build.sh probe
+bash build.sh
+codesign --verify --strict ".build/PTZ Track.app"
+python3 -B -m unittest discover -s Simulator -v

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c1820"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.webmanifest"><title>SRG Remote · Simulation</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1820;color:#f2f7fa;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:530px;margin:auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(22px + env(safe-area-inset-bottom))}
+header,.line{display:flex;justify-content:space-between;align-items:center;gap:6px}header{margin-bottom:16px}h1{font-size:21px;letter-spacing:-.6px;margin:0}small,h2{font-size:11px;font-weight:650;letter-spacing:1.2px;text-transform:uppercase;color:#b6c8cf}small{color:#ffcb86}h2{margin:18px 0 9px}p{font-size:14px;line-height:1.48;color:#bccecf}button,input{color:inherit;border:1px solid #385260;background:#1a303d;font-family:inherit;font-weight:600;font-size:15px;border-radius:12px;min-height:50px;width:100%;padding:8px 4px;touch-action:manipulation;cursor:pointer}button:disabled{opacity:.5}button[aria-pressed=true],#pair{color:#062d29;background:#72e3c2;border-color:#72e3c2}button:active{filter:brightness(.85)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.three{grid-template-columns:repeat(3,minmax(0,1fr))}#stop{background:#622936;border-color:#bd5260;color:white}#live[aria-pressed=true],#tally.on{background:#d13446;color:white;border-color:#d13446}#status{font-size:13px;color:#99dbcb;margin:12px 0 0;min-height:20px}#shot{position:relative;background:#173343;overflow:hidden;border-radius:14px;border:1px solid #344d59}svg{display:block;width:100%}#tally,#id{position:absolute;background:#0b1c25df;top:10px;left:10px;font-size:11px;font-weight:650;padding:6px 9px;border-radius:5px}#id{left:auto;right:10px;color:#81edca}#net{color:#ffcc90;font-size:13px}#mode{color:#72e3c2}#sims{margin:18px 0 7px;border-top:1px solid #344b55}#sims button{min-height:46px;font-size:14px}input{font-size:23px;text-align:center;letter-spacing:4px;margin:10px 0 14px}#login{margin:18vh auto 0}#login strong{font-size:26px}#readout{font-size:14px;margin:12px 0}button span{display:block;color:inherit;font-size:12px;font-weight:normal;margin-top:3px}#warn{color:#ffcb86}
+details{margin-top:16px;border:1px solid #385260;padding:14px;border-radius:12px}summary{cursor:pointer;font-weight:600}#qr{display:block;width:190px;margin:12px auto}#qr[hidden]{display:none}#shots{margin-bottom:10px}#shot{margin-top:8px}#diag{line-height:1.55;white-space:pre-line;font-size:13px;color:#abd9d1}#box{stroke:#82f6c6;stroke-width:1.6;fill:none}#actor,#box{transition:transform .45s}button{overflow-wrap:anywhere}
+</style></head>
+<body><main>
+<header><h1>SRG-X400 <span style="font-weight:300">Remote</span></h1><small>Simulation</small></header>
+<form id="login"><strong>Regie verbinden</strong><p>Gib den achtstelligen Testcode vom Rechner ein. Der Prototyp simuliert die Kamera und OBS.</p><label for="code">Testcode</label><input id="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" required autocomplete="one-time-code"><button id="pair">Verbinden</button></form>
+<div id="net" role="alert"></div>
+<section id="desk" hidden>
+<div class="grid" id="shots"><button data-cmd="Kamera A">Kamera A</button><button data-cmd="Kamera B">Kamera B</button></div><div id="shot">
+<svg viewBox="0 0 360 172" role="img" aria-label="Schematische Bildvorschau">
+<path fill="#203f4b" d="M0 128H360V172H0Z"/><path d="M120 0V172M240 0V172M0 57H360M0 115H360" stroke="#54717c" stroke-width=".6"/>
+<g id="actor"><path fill="#b5cbda" d="M-9 47H9L7 100H2L0 58L-2 100H-7Z"/>
+<path fill="#efb088" d="M-12 21H12L15 54H11L7 27H-7L-11 54H-15Z"/><rect x="-3" y="10" width="6" height="8" fill="#edb58e"/>
+<ellipse cy="7" rx="5.6" ry="7" fill="#f3bd93"/><path fill="#314253" d="M-6 7Q-7 -2 1 0Q7 0 5 7L3 4L-4 5Z"/>
+<path fill="#57d2ae" d="M-9 17L-3 15H3L9 17L13 19L14 33H9V49H-9V33H-14L-13 19Z"/></g>
+<rect id="box" rx="3"/></svg>
+<div id="tally">Testbild</div><div id="id"></div></div>
+<div class="line" id="readout"><b id="mode"></b><span id="preview"></span></div>
+<div class="grid three"><button data-cmd="Tracking">Tracking</button><button data-cmd="Pause">Pause</button><button id="stop" data-cmd="Stopp">Stopp</button></div>
+<div id="status" role="status"></div>
+<h2>Bildausschnitt</h2><div class="grid" id="profiles"><button data-cmd="Totale">Totale<span>45 %</span></button><button data-cmd="Standard">Standard<span>⅔ Bildhöhe</span></button><button data-cmd="Halbnah">Halbnah<span>Bis zur Hüfte</span></button><button data-cmd="Nah">Nah<span>Kopf und Schultern</span></button></div>
+<h2>Bewegungsprofil</h2><div class="grid three"><button data-cmd="Ruhig">Ruhig</button><button data-cmd="Normal">Normal</button><button data-cmd="Sport">Sport</button></div>
+<h2>Testpreset pro Kamera</h2><div class="grid"><button data-cmd="Speichern">Speichern</button><button id="recall" data-cmd="Abrufen">Abrufen</button></div>
+<h2>OBS-Automatik</h2><div class="grid"><button data-cmd="Vorschau">Nur Vorschau</button><button id="live" data-cmd="Live">Live-Automatik</button></div>
+<h2>Automatische Wechsel</h2><div class="grid"><button id="ac" data-cmd="Regie an">Kameraregie</button><button id="az" data-cmd="Größe an">Bildgröße</button></div>
+<h2>Direktschnitt · Simulation</h2><div class="grid three"><button data-cmd="Schnitt Kamera A">Kamera A</button><button data-cmd="Schnitt Kamera B">Kamera B</button><button data-cmd="Schnitt Reserve">Reserve</button></div>
+<div id="sims"><h2>Testsituation ändern</h2><button id="person" style="margin-bottom:8px"></button></div>
+<div class="grid three"><button data-cmd="Nach links">Links</button><button data-cmd="Steht">Stand</button><button data-cmd="Nach rechts">Rechts</button></div>
+<details><summary>Diagnose</summary><div id="diag"></div></details>
+<details><summary>iPhone verbinden</summary><p>Adresse scannen und den Code aus dem Terminal eingeben.</p><img id="qr" alt="QR-Code zur Adresse" hidden><p id="addr"></p></details>
+<p id="warn">Keine Geräte verbunden. Der Test verändert weder Kameraposition noch Sendebild.</p>
+</section>
+</main><script src="/ui.js"></script></body></html>
