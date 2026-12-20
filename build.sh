@@ -12,6 +12,10 @@ build() {
       Sources/Tracking.c Sources/Feed.m "$@" -framework Cocoa -framework Vision -framework QuartzCore \
       $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale)
 }
+if [[ "${1:-}" = auto-test ]]; then
+    build Tests/AutoPTZ.m Sources/Regie.m Sources/VISCA.c -o .build/auto-test
+    exit 0
+fi
 if [[ "${1:-}" = decode ]]; then
     build Tests/Decode.m -o .build/decode
     exit 0

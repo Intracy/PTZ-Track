@@ -55,7 +55,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     Monitor *screen;
     NSTextField *address,*user,*password,*status,*stats,*info,*motorInfo;
     NSSegmentedControl *profile,*speed,*transport;
-    NSButton *start,*motors,*trial,*probe;
+    NSButton *start,*motors,*trial,*probe,*autoPTZ;
     Feed *feed;
     NSString *host;
     Track track;
@@ -109,6 +109,9 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     address=[NSTextField textFieldWithString:[NSUserDefaults.standardUserDefaults stringForKey:@"lastEndpoint"]?:@""];address.placeholderString=@"rtsp://Kamera:554/media/video1";
     user=[NSTextField textFieldWithString:@""];user.placeholderString=@"Benutzer";
     password=[NSSecureTextField new];password.placeholderString=@"Passwort";
+    for(NSTextField *field in @[user,password]){
+        field.target=self;field.action=@selector(finishLogin:);
+    }
     [self put:address x:22 y:563 w:355 h:26];[self put:user x:386 y:563 w:115 h:26];
     [self put:password x:510 y:563 w:130 h:26];
     transport=[NSSegmentedControl segmentedControlWithLabels:@[@"TCP",@"UDP"] trackingMode:NSSegmentSwitchTrackingSelectOne target:nil action:nil];
@@ -134,12 +137,16 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     motors.enabled=NO;[self put:motors x:769 y:269 w:213 h:33];
     trial=[NSButton buttonWithTitle:@"Ein Testschritt" target:self action:@selector(enable:)];
     trial.enabled=NO;[self put:trial x:769 y:235 w:213 h:33];
-    motorInfo=label(@"Nur Bildanalyse",13,NO);[self put:motorInfo x:772 y:204 w:205 h:25];
+    autoPTZ=[NSButton checkboxWithTitle:@"PTZ automatisch" target:self action:@selector(toggleAuto:)];
+    autoPTZ.state=NSControlStateValueOn;
+    autoPTZ.toolTip=@"Bei bestätigtem Ziel automatisch nachführen. Esc schaltet die Automatik aus.";
+    [self put:autoPTZ x:772 y:209 w:205 h:24];
+    motorInfo=label(@"Auto · Warte auf Livebild",13,NO);[self put:motorInfo x:772 y:181 w:205 h:25];
     NSButton *stop=[NSButton buttonWithTitle:@"Stopp   ·   Esc" target:self action:@selector(stop:)];
     stop.keyEquivalent=@"\033";stop.hasDestructiveAction=YES;
     [self put:stop x:769 y:142 w:213 h:36];
     stats=label(@"Analyse aus   /   Keine Fahrbefehle",14,YES);[self put:stats x:24 y:94 w:565 h:24];
-    [self put:label(@"Orange markiert einen Kandidaten, Grün das verfolgte Ziel. Bei Verlust hält die Kamera die Position.",13,NO) x:24 y:58 w:950 h:22];
+    [self put:label(@"Orange = Kandidat, Grün = bestätigt. Mit „PTZ automatisch“ folgt die Kamera ab Grün. Sony CGI benötigt Benutzer und Passwort.",13,NO) x:24 y:58 w:950 h:22];
     [self put:label(@"1–4   Bildausschnitt       Esc   Motoren stoppen       Passwörter werden nur für diese Sitzung verwendet.",12,NO) x:24 y:27 w:948 h:20];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e){
         if(e.keyCode==53){[self stop:e];return nil;}
@@ -218,7 +225,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 - (void)regieAt:(double)now{
     if(!live||!obs.connected||!latest||now-latest>.25)return;
     if(homeNumber)[obs poll:now];
-    if(track.locked&&track.found){
+    if(reliable(&track)){
         lastTarget=now;lostEvent=returnPending=NO;
         if(drive.pan||drive.tilt||drive.zoom||track.target.partial){stableSince=0;return;}
         if(!stableSince)stableSince=now;
@@ -236,6 +243,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
         }
         if(!returnPending||track.found||busy||!http||![obs offAirAt:now])return;
         SonyHTTP *client=http;
+        autoPTZ.state=NSControlStateValueOff;
         [self stop:nil];
         client.recall=homeNumber;
         busy=YES;
@@ -263,23 +271,54 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     track.last=drive;track.zoomIntent=0;
 }
 - (void)protocolChanged:(id)sender{
+    autoPTZ.state=NSControlStateValueOff;
     [self stop:nil];
+}
+- (void)finishLogin:(id)sender{
+    [win makeFirstResponder:nil];
+}
+- (void)toggleAuto:(id)sender{
+    if(autoPTZ.state==NSControlStateValueOff){
+        [self stop:nil];
+    }else if(!armed){
+        [win makeFirstResponder:nil];
+        motorInfo.stringValue=live?@"Auto · Warte auf Ziel":@"Auto · Warte auf Livebild";
+    }
+}
+- (void)autoArmAt:(double)now{
+    if(!live||armed||busy||autoPTZ.state!=NSControlStateValueOn)return;
+    NSString *reason=nil;
+    if(!latest||now-latest>.25)reason=@"Auto · Warte auf Livebild";
+    else if(backend.selectedSegment==0){
+        if(!user.stringValue.length||!password.stringValue.length)reason=@"Auto · Zugangsdaten fehlen";
+        else if(user.currentEditor||password.currentEditor)reason=@"Auto · Eingabe mit ↵ beenden";
+    }
+    if(!reason&&!reliable(&track))reason=@"Auto · Warte auf Ziel";
+    if(reason){
+        motorInfo.stringValue=reason;
+        return;
+    }
+    [self enable:autoPTZ];
 }
 - (void)stop:(id)sender{
     returnPending=NO;generation++;http=nil;backend.enabled=YES;
     if(armed)sonyClose(&camera);
     if(sender!=nil){
+        autoPTZ.state=NSControlStateValueOff;
         obs.program=NO;onAir.state=NSControlStateValueOff;
         if(obs.connected)obsStatus.stringValue=@"OBS · Nur Vorschau";
     }
     armed=NO;testing=NO;probing=NO;drive=(Drive){0};track.last=drive;track.zoomIntent=0;
-    motors.title=@"PTZ freigeben";motorInfo.stringValue=@"Nur Bildanalyse";
+    user.enabled=password.enabled=YES;
+    motors.title=@"PTZ freigeben";motorInfo.stringValue=autoPTZ.state?@"Auto · Warte auf Ziel":@"Nur Bildanalyse";
 }
 - (void)disconnect{
     [obs close];obsStatus.stringValue=@"OBS aus";
     onAir.state=NSControlStateValueOff;onAir.enabled=NO;obsConnect.title=@"Verbinden";
     suggested=lostEvent=NO;stableSince=lastTarget=0;
     [self stop:nil];feed.cancelled=YES;feed=nil;live=NO;
+    autoPTZ.enabled=YES;
+    if(autoPTZ.state)motorInfo.stringValue=@"Auto · Warte auf Livebild";
     latest=0;track=(Track){0};motors.enabled=trial.enabled=probe.enabled=NO;start.title=@"Verbinden";
     screen.photo=nil;screen.found=NO;screen.needsDisplay=YES;
     password.stringValue=@"";obsPassword.stringValue=@"";
@@ -288,7 +327,9 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 }
 - (void)enable:(id)sender{
     if(armed){[self stop:sender];return;}
-    if(busy||!live || (sender!=probe && (!track.found||!track.locked||clockNow()-latest>.25)))return;
+    if(busy||!live || (sender!=probe && (!reliable(&track)||clockNow()-latest>.25)))return;
+    // A diagnostic action must never turn into continuous motion on completion.
+    if(sender==probe||sender==trial)autoPTZ.state=NSControlStateValueOff;
     if(backend.selectedSegment==0){
         if(!user.stringValue.length || !password.stringValue.length){
             motorInfo.stringValue=@"Zugangsdaten fehlen";return;
@@ -297,10 +338,13 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
         generation++;nextStep=0;
         probing=sender==probe;testing=sender==trial;trialEnd=clockNow()+1;
         armed=YES;motors.title=@"PTZ anhalten";backend.enabled=NO;
+        user.enabled=password.enabled=NO;
         motorInfo.stringValue=probing?@"Frage Position ab …":@"Sony CGI aktiv";
         return;
     }
-    if(!sonyOpen(&camera,host.UTF8String,clockNow())){motorInfo.stringValue=@"IPv4 / UDP prüfen";return;}
+    if(!sonyOpen(&camera,host.UTF8String,clockNow())){
+        autoPTZ.state=NSControlStateValueOff;motorInfo.stringValue=@"IPv4 / UDP prüfen";return;
+    }
     probing=(sender==probe);testing=(sender==trial);trialEnd=clockNow()+1;
     armed=YES;motors.title=@"PTZ anhalten";motorInfo.stringValue=@"Prüfe VISCA …";
 }
@@ -309,13 +353,16 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     if(!feed)return;
     double now=clockNow();
     BOOL stale=now-latest>.25;
-    motors.enabled=armed||(live&&track.found&&track.locked&&!stale);
-    trial.enabled=motors.enabled&&!armed;probe.enabled=live&&!armed;
+    [self autoArmAt:now];
+    motors.enabled=armed||(!autoPTZ.state&&live&&reliable(&track)&&!stale);
+    if(!armed)motors.title=autoPTZ.state?@"Automatik wartet":@"PTZ freigeben";
+    autoPTZ.enabled=live&&!testing&&!probing;
+    trial.enabled=live&&reliable(&track)&&!stale&&!armed;probe.enabled=live&&!armed;
     if(stale&&latest){
         stableSince=0;
         if(obs.program){obs.program=NO;onAir.state=NSControlStateValueOff;obsStatus.stringValue=@"Bild zu alt · Live aus";}
         if(armed&&!probing)[self stop:nil];
-        screen.found=NO;screen.needsDisplay=YES;
+        screen.found=NO;track=(Track){0};drive=(Drive){0};screen.needsDisplay=YES;
         info.stringValue=@"Bild zu alt";
     }
     [self regieAt:now];
@@ -337,6 +384,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
                 self->busy=NO;
                 if(epoch!=self->generation)return;
                 if(query||once||![reply isEqual:@"OK"]){
+                    self->autoPTZ.state=NSControlStateValueOff;
                     [self stop:nil];
                     self->motorInfo.stringValue=once&&[reply isEqual:@"OK"]?@"Testschritt beendet":reply;
                 }else self->motorInfo.stringValue=@"Sony CGI aktiv";
@@ -366,6 +414,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
             if(d.pan||d.tilt)d.zoom=0;
         }
         if(!sonyUpdate(&camera,d,now)){
+            autoPTZ.state=NSControlStateValueOff;
             [self stop:nil];motorInfo.stringValue=[NSString stringWithFormat:@"VISCA · %d Pakete · %d",camera.rx,camera.err];return;
         }
         if(camera.missing>=0)motorInfo.stringValue=testing?@"Testfahrt …":@"PTZ aktiv";
@@ -393,6 +442,8 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     [win makeFirstResponder:nil];
     feed=[Feed new];Feed *session=feed;
     live=isLive;BOOL tcp=transport.selectedSegment==0;
+    autoPTZ.enabled=live;
+    motorInfo.stringValue=live&&autoPTZ.state?@"Auto · Warte auf Livebild":@"Nur Bildanalyse";
     address.enabled=transport.enabled=NO;
     start.title=@"Trennen";status.stringValue=@"Öffne Video …";lastRate=clockNow();analyzed=0;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
@@ -453,8 +504,8 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     BOOL expired=track.locked && stamp-track.seen>3.;
     if(expired && armed && !(http&&homeNumber&&obs.connected&&lastTarget))[self stop:nil];
     drive=follow(&track,boxes.bytes,n,stamp,(int)profile.selectedSegment,(int)speed.selectedSegment,.08);
-    screen.found=track.found;screen.locked=track.locked;screen.box=track.target;
-    info.stringValue=track.found?[NSString stringWithFormat:@"%@ · %.0f %%",track.locked?(track.target.partial?@"Oberkörper":@"Verfolgt"):@"Erfasse",track.target.h*100]:
+    screen.found=track.found;screen.locked=reliable(&track);screen.box=track.target;
+    info.stringValue=track.found?[NSString stringWithFormat:@"%@ · %.0f %%",screen.locked?(track.target.partial?@"Oberkörper":@"Verfolgt"):@"Erfasse",track.target.h*100]:
                      track.locked?@"Ziel verdeckt":@"Suche …";
     status.stringValue=live?@"RTSP verbunden   /   Lokale Personenerkennung":@"Videodatei   /   Keine Kamerasteuerung";
     analyzed++;

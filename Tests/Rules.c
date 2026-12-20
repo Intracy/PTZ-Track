@@ -37,4 +37,24 @@ int main(void){
     d=step(&t,small,10.1);
     assert(!t.found&&!d.pan&&!d.tilt&&!d.zoom);
     puts("PASS: lock, neutral, target retention, ambiguity, loss, release, zoom, crop, reverse, axes, low confidence");
+    t=(Track){0};a=(Box){.75,.48,.16,.5,.9,false};
+    step(&t,a,0);
+    d=step(&t,a,.26);
+    assert(!reliable(&t) && !d.pan);
+    step(&t,a,.36);
+    follow(&t,NULL,0,.4,1,1,.08);
+    step(&t,a,.45);
+    assert(!reliable(&t));
+    step(&t,a,.575);
+    d=step(&t,a,.71);
+    assert(reliable(&t) && d.pan>0);
+    Box overlap[]={a,a};
+    d=follow(&t,overlap,2,.75,1,1,.08);
+    assert(!reliable(&t) && !d.pan);
+    d=step(&t,a,.8);
+    assert(!reliable(&t) && !d.pan);
+    step(&t,a,.93);
+    d=step(&t,a,1.06);
+    assert(reliable(&t) && d.pan>0);
+    puts("PASS: sparse hits, interrupted acquisition, overlap, fresh confirmation");
 }

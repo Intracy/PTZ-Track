@@ -7,6 +7,8 @@ clang -std=c11 -Wall -Wextra -Werror -ISources Tests/Rules.c Sources/Tracking.c 
 .build/rules
 clang -fobjc-arc -Wall -ISources -framework Foundation Tests/Regie.m Sources/Regie.m -o .build/obs-test
 .build/obs-test
+bash build.sh auto-test
+.build/auto-test
 bash build.sh decode
 for codec in libx264 libx265; do
     ffmpeg -y -nostdin -loglevel error -f lavfi -i testsrc2=size=640x360:rate=15 -t 1 -c:v "$codec" -threads 2 ".build/$codec.mp4" 2>".build/$codec.log" || { cat ".build/$codec.log"; exit 1; }

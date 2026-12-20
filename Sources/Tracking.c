@@ -34,15 +34,21 @@ Drive follow(Track *t,const Box *boxes,int count,double now,int profile,int spee
         else if(cost<second)second=cost;
     }
     t->found=false;
-    if(idx<0 || (t->locked && second-best<.027))return hold(t);
+    if(idx<0 || (t->active && second-best<.027)){
+        t->hits=0;
+        return hold(t);
+    }
     Box b=boxes[idx];
+    if(!t->hits || dt>.15){
+        t->first=now;t->hits=0;
+        t->vx=t->vy=0;
+    }
     if(!t->active){
-        t->active=true;t->first=now;t->target=b;
+        t->active=true;t->target=b;
     }else{
         double a=1-exp(-dt/.07);
         double vx=clip((b.x-t->target.x)/dt,.7),vy=clip((b.y-t->target.y)/dt,.6);
-        if(dt>.3){t->vx=t->vy=0;}
-        else{
+        if(t->hits){
             t->vx=.75*t->vx+.25*vx;
             t->vy=.75*t->vy+.25*vy;
         }
@@ -51,7 +57,8 @@ Drive follow(Track *t,const Box *boxes,int count,double now,int profile,int spee
                         t->target.h+a*(b.h-t->target.h),b.score,b.partial};
     }
     t->seen=now;t->found=true;
-    if(now-t->first<.25)return hold(t);
+    if(t->hits<3)t->hits++;
+    if(!reliable(t))return hold(t);
     t->locked=true;
     if(now-t->moved<.09)return t->last;
     t->moved=now;
