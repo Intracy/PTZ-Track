@@ -3,6 +3,7 @@
 #import "Detect.h"
 #import "VISCA.h"
 #import "SonyHTTP.h"
+#import "Regie.h"
 #include <libavutil/error.h>
 
 static double clockNow(void){return NSProcessInfo.processInfo.systemUptime;}
@@ -44,6 +45,13 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 
 @interface Controller:NSObject<NSApplicationDelegate,NSWindowDelegate>{
     NSWindow *win;
+    Regie *obs;
+    NSPanel *obsPanel;
+    NSTextField *obsSource,*speaker,*reserve,*obsPassword,*obsStatus,*preset;
+    NSButton *onAir,*obsConnect;
+    double stableSince,lastTarget;
+    BOOL suggested,lostEvent,returnPending;
+    int homeNumber;
     Monitor *screen;
     NSTextField *address,*user,*password,*status,*stats,*info,*motorInfo;
     NSSegmentedControl *profile,*speed,*transport;
@@ -72,6 +80,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n{
     camera.fd=-1;
+    obs=[Regie new];
     slot=dispatch_semaphore_create(1);
     analysis=dispatch_queue_create("ptz.vision",DISPATCH_QUEUE_SERIAL);
     win=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,655)
@@ -84,8 +93,20 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     NSTextField *title=label(@"PTZ Track",24,YES);title.textColor=mint();
     [self put:title x:22 y:603 w:160 h:34];
     status=label(@"Verbinde einen RTSP-Stream oder öffne eine Videodatei.",14,YES);
-    [self put:status x:192 y:607 w:784 h:24];
-    address=[NSTextField textFieldWithString:@""];address.placeholderString=@"rtsp://Kamera:554/media/video1";
+    [self put:status x:192 y:607 w:625 h:24];
+    [self put:[NSButton buttonWithTitle:@"OBS-Regie …" target:self action:@selector(openOBS:)] x:826 y:604 w:152 h:32];
+    obsStatus=label(@"OBS aus",12,NO);
+    [self put:obsStatus x:600 y:95 w:380 h:22];
+    __weak Controller *weak=self;
+    obs.notice=^(NSString *notice){
+        Controller *app=weak;
+        if(!app)return;
+        app->obsStatus.stringValue=notice;
+        app->obsConnect.title=app->obs.connected?@"Trennen":@"Verbinden";
+        app->onAir.enabled=app->obs.connected;
+        if(!app->obs.connected)app->onAir.state=NSControlStateValueOff;
+    };
+    address=[NSTextField textFieldWithString:[NSUserDefaults.standardUserDefaults stringForKey:@"lastEndpoint"]?:@""];address.placeholderString=@"rtsp://Kamera:554/media/video1";
     user=[NSTextField textFieldWithString:@""];user.placeholderString=@"Benutzer";
     password=[NSSecureTextField new];password.placeholderString=@"Passwort";
     [self put:address x:22 y:563 w:355 h:26];[self put:user x:386 y:563 w:115 h:26];
@@ -117,12 +138,12 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     NSButton *stop=[NSButton buttonWithTitle:@"Stopp   ·   Esc" target:self action:@selector(stop:)];
     stop.keyEquivalent=@"\033";stop.hasDestructiveAction=YES;
     [self put:stop x:769 y:142 w:213 h:36];
-    stats=label(@"Analyse aus   /   Keine Fahrbefehle",14,YES);[self put:stats x:24 y:94 w:946 h:24];
+    stats=label(@"Analyse aus   /   Keine Fahrbefehle",14,YES);[self put:stats x:24 y:94 w:565 h:24];
     [self put:label(@"Orange markiert einen Kandidaten, Grün das verfolgte Ziel. Bei Verlust hält die Kamera die Position.",13,NO) x:24 y:58 w:950 h:22];
     [self put:label(@"1–4   Bildausschnitt       Esc   Motoren stoppen       Passwörter werden nur für diese Sitzung verwendet.",12,NO) x:24 y:27 w:948 h:20];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e){
-        if(e.keyCode==53){[self stop:nil];return nil;}
-        if(![self->win.firstResponder isKindOfClass:NSTextView.class] && !(e.modifierFlags&NSEventModifierFlagCommand)){
+        if(e.keyCode==53){[self stop:e];return nil;}
+        if(self->win.isKeyWindow && ![self->win.firstResponder isKindOfClass:NSTextView.class] && !(e.modifierFlags&NSEventModifierFlagCommand)){
             int key=e.characters.intValue;
             if(key>=1&&key<=4){self->profile.selectedSegment=key-1;[self change:self->profile];return nil;}
         }
@@ -131,6 +152,101 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     NSTimer *timer=[NSTimer timerWithTimeInterval:.05 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     [win center];[win makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
+}
+- (void)openOBS:(id)sender{
+    if(!obsPanel){
+        obsPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,442,382) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+        obsPanel.title=@"OBS WebSocket 5 · 127.0.0.1:4455";
+        obsPanel.appearance=win.appearance;
+        obsPanel.releasedWhenClosed=NO;obsPanel.floatingPanel=YES;
+        obsPassword=[NSSecureTextField new];
+        obsSource=[NSTextField textFieldWithString:@""];
+        speaker=[NSTextField textFieldWithString:@"Sprecher"];
+        reserve=[NSTextField textFieldWithString:@"Reserve"];
+        preset=[NSTextField textFieldWithString:@""];
+        NSArray *names=@[@"WebSocket-Passwort",@"Kameraquelle in OBS",@"Zielszene",@"Reserve ohne Sony",@"Übersicht · Preset 1–256"];
+        NSArray *fields=@[obsPassword,obsSource,speaker,reserve,preset];
+        for(int i=0;i<5;i++){
+            NSTextField *l=label(names[i],13,YES);
+            l.frame=NSMakeRect(18,337-i*40,181,22);
+            [obsPanel.contentView addSubview:l];
+            NSTextField *field=fields[i];field.frame=NSMakeRect(204,336-i*40,220,25);
+            [obsPanel.contentView addSubview:field];
+        }
+        preset.placeholderString=@"Leer = keine Rückfahrt";
+        NSTextField *desc=label(@"Nur für eine eindeutige OBS-Quelle. Studio-Modus einschalten.",12,NO);
+        desc.frame=NSMakeRect(18,135,411,24);[obsPanel.contentView addSubview:desc];
+        onAir=[NSButton checkboxWithTitle:@"Live-Automatik für Programmschnitte freigeben" target:self action:@selector(liveMode:)];
+        onAir.enabled=NO;onAir.frame=NSMakeRect(18,95,404,28);[obsPanel.contentView addSubview:onAir];
+        obsConnect=[NSButton buttonWithTitle:@"Verbinden" target:self action:@selector(linkOBS:)];
+        obsConnect.frame=NSMakeRect(12,38,116,33);[obsPanel.contentView addSubview:obsConnect];
+        for(int i=0;i<2;i++){
+            NSButton *b=[NSButton buttonWithTitle:i?@"Reserve zeigen":@"Ziel zeigen" target:self action:@selector(manual:)];
+            b.tag=i;b.frame=NSMakeRect(138+143*i,38,138,33);[obsPanel.contentView addSubview:b];
+        }
+        [obsPanel center];
+    }
+    [obsPanel makeKeyAndOrderFront:nil];
+}
+- (void)manual:(NSButton *)button{
+    if(obs.connected)[obs take:button.tag?obs.reserve:obs.speaker live:obs.program];
+}
+- (void)liveMode:(id)sender{
+    obs.program=obs.connected&&onAir.state==NSControlStateValueOn;
+    obsStatus.stringValue=obs.program?@"OBS · Live-Automatik freigegeben":@"OBS · Nur Vorschau";
+}
+- (void)linkOBS:(id)sender{
+    [obs close];onAir.enabled=NO;onAir.state=NSControlStateValueOff;
+    stableSince=lastTarget=0;suggested=lostEvent=returnPending=NO;
+    if([obsConnect.title isEqual:@"Trennen"]){
+        obsConnect.title=@"Verbinden";obsStatus.stringValue=@"OBS aus";return;
+    }
+    if(!speaker.stringValue.length||!reserve.stringValue.length||[speaker.stringValue isEqual:reserve.stringValue]){
+        obsStatus.stringValue=@"Zwei verschiedene Szenen angeben";return;
+    }
+    if(preset.stringValue.length && (![preset.stringValue isEqualToString:[NSString stringWithFormat:@"%d",preset.intValue]]||preset.intValue<1||preset.intValue>256||!obsSource.stringValue.length)){
+        obsStatus.stringValue=@"Rückfahrt braucht Quelle und Preset 1–256";return;
+    }
+    obs.source=obsSource.stringValue;
+    obs.speaker=speaker.stringValue;obs.reserve=reserve.stringValue;
+    homeNumber=preset.intValue;
+    if(!obs.source.length||homeNumber<1||homeNumber>256)homeNumber=0;
+    obsStatus.stringValue=@"Verbinde OBS …";
+    obsConnect.title=@"Trennen";
+    [obs openWithPassword:obsPassword.stringValue];
+}
+- (void)regieAt:(double)now{
+    if(!live||!obs.connected||!latest||now-latest>.25)return;
+    if(homeNumber)[obs poll:now];
+    if(track.locked&&track.found){
+        lastTarget=now;lostEvent=returnPending=NO;
+        if(drive.pan||drive.tilt||drive.zoom||track.target.partial){stableSince=0;return;}
+        if(!stableSince)stableSince=now;
+        if(!suggested&&now-stableSince>.8){
+            [obs take:obs.speaker live:obs.program];suggested=YES;
+        }
+    }else{
+        stableSince=0;
+        if(!lastTarget||now-lastTarget<3)return;
+        if(!lostEvent){
+            lostEvent=YES;suggested=NO;
+            returnPending=armed&&http&&!testing&&!probing&&homeNumber;
+            [obs take:obs.reserve live:obs.program];
+            return;
+        }
+        if(!returnPending||track.found||busy||!http||![obs offAirAt:now])return;
+        SonyHTTP *client=http;
+        [self stop:nil];
+        client.recall=homeNumber;
+        busy=YES;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+            NSString *reply=[client request:(Drive){0} position:NO];
+            dispatch_async(dispatch_get_main_queue(),^{
+                self->busy=NO;
+                self->motorInfo.stringValue=[reply isEqual:@"OK"]?@"Preset angefordert":reply;
+            });
+        });
+    }
 }
 - (void)change:(id)sender{
     revision++;drive=(Drive){0};
@@ -150,21 +266,29 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     [self stop:nil];
 }
 - (void)stop:(id)sender{
-    generation++;http=nil;backend.enabled=YES;
+    returnPending=NO;generation++;http=nil;backend.enabled=YES;
     if(armed)sonyClose(&camera);
+    if(sender!=nil){
+        obs.program=NO;onAir.state=NSControlStateValueOff;
+        if(obs.connected)obsStatus.stringValue=@"OBS · Nur Vorschau";
+    }
     armed=NO;testing=NO;probing=NO;drive=(Drive){0};track.last=drive;track.zoomIntent=0;
     motors.title=@"PTZ freigeben";motorInfo.stringValue=@"Nur Bildanalyse";
 }
 - (void)disconnect{
+    [obs close];obsStatus.stringValue=@"OBS aus";
+    onAir.state=NSControlStateValueOff;onAir.enabled=NO;obsConnect.title=@"Verbinden";
+    suggested=lostEvent=NO;stableSince=lastTarget=0;
     [self stop:nil];feed.cancelled=YES;feed=nil;live=NO;
     latest=0;track=(Track){0};motors.enabled=trial.enabled=probe.enabled=NO;start.title=@"Verbinden";
     screen.photo=nil;screen.found=NO;screen.needsDisplay=YES;
+    password.stringValue=@"";obsPassword.stringValue=@"";
     address.enabled=user.enabled=password.enabled=transport.enabled=YES;
     status.stringValue=@"Getrennt";info.stringValue=@"Suche inaktiv";stats.stringValue=@"Kein Signal";
 }
 - (void)enable:(id)sender{
-    if(armed){[self stop:nil];return;}
-    if(!live || (sender!=probe && (!track.found||!track.locked||clockNow()-latest>.25)))return;
+    if(armed){[self stop:sender];return;}
+    if(busy||!live || (sender!=probe && (!track.found||!track.locked||clockNow()-latest>.25)))return;
     if(backend.selectedSegment==0){
         if(!user.stringValue.length || !password.stringValue.length){
             motorInfo.stringValue=@"Zugangsdaten fehlen";return;
@@ -188,10 +312,13 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     motors.enabled=armed||(live&&track.found&&track.locked&&!stale);
     trial.enabled=motors.enabled&&!armed;probe.enabled=live&&!armed;
     if(stale&&latest){
+        stableSince=0;
+        if(obs.program){obs.program=NO;onAir.state=NSControlStateValueOff;obsStatus.stringValue=@"Bild zu alt · Live aus";}
         if(armed&&!probing)[self stop:nil];
         screen.found=NO;screen.needsDisplay=YES;
         info.stringValue=@"Bild zu alt";
     }
+    [self regieAt:now];
     if(armed && http){
         if(testing && now>=trialEnd){[self stop:nil];motorInfo.stringValue=@"Test beendet";return;}
         if(busy||now<nextStep)return;
@@ -252,6 +379,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
         status.stringValue=@"RTSP-Adresse ohne Zugangsdaten eingeben.";return;
     }
     host=parts.host;
+    if(!parts.query.length)[NSUserDefaults.standardUserDefaults setObject:input forKey:@"lastEndpoint"];
     if(user.stringValue.length){parts.user=user.stringValue;parts.password=password.stringValue;}
     if(!parts.string.length){status.stringValue=@"Ungültige Adresse";return;}
     [self begin:parts.string isLive:YES];
@@ -296,6 +424,9 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
                 if(session.cancelled)break;
                 dispatch_async(self->analysis,^{dispatch_async(dispatch_get_main_queue(),^{
                     if(self->feed!=session)return;
+                    self->obs.program=NO;self->onAir.state=NSControlStateValueOff;
+                    self->stableSince=self->lastTarget=0;self->suggested=self->lostEvent=NO;
+                    if(self->obs.connected)self->obsStatus.stringValue=@"OBS · Nur Vorschau";
                     [self stop:nil];self->track=(Track){0};self->screen.found=NO;self->screen.needsDisplay=YES;
                     if(!isLive){self->start.title=@"Schließen";self->status.stringValue=frames?@"Dateiende":@"Datei nicht lesbar";return;}
                     self->screen.photo=nil;self->latest=0;self->motors.enabled=self->trial.enabled=NO;self->info.stringValue=@"Kein Signal";
@@ -313,11 +444,14 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     screen.photo=[[NSImage alloc] initWithCGImage:img size:NSZeroSize];
     screen.needsDisplay=YES;latest=stamp;
     if(n<0||age>.25){
+        latest=0;stableSince=lastTarget=0;
+        obs.program=NO;onAir.state=NSControlStateValueOff;
+        if(obs.connected)obsStatus.stringValue=@"OBS · Nur Vorschau";
         [self stop:nil];screen.found=NO;track=(Track){0};info.stringValue=@"Analyse pausiert";
         status.stringValue=n<0?@"Vision nicht verfügbar · keine Fahrbefehle":@"Analysezeit zu hoch · keine Fahrbefehle";return;
     }
     BOOL expired=track.locked && stamp-track.seen>3.;
-    if(expired && armed)[self stop:nil];
+    if(expired && armed && !(http&&homeNumber&&obs.connected&&lastTarget))[self stop:nil];
     drive=follow(&track,boxes.bytes,n,stamp,(int)profile.selectedSegment,(int)speed.selectedSegment,.08);
     screen.found=track.found;screen.locked=track.locked;screen.box=track.target;
     info.stringValue=track.found?[NSString stringWithFormat:@"%@ · %.0f %%",track.locked?(track.target.partial?@"Oberkörper":@"Verfolgt"):@"Erfasse",track.target.h*100]:

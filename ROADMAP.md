@@ -11,7 +11,8 @@ Die erste Zielplattform ist macOS. Der Regler in Sources/Tracking.c ist portabel
 
 ## Regie
 
-- OBS WebSocket 5 mit Vorschau im Studio-Modus und expliziter Live-Freigabe. Ein manueller Schnitt lässt die Automatik aktiv. Erst nach dem nächsten relevanten Ereignis wieder umschalten.
-- Bei Zielverlust drei Sekunden warten. Rückfahrt nur bei bestätigtem videoActive=false für alle Quellen der Kamera und abgeschlossenem Übergang. Unbekannter Status blockiert die Rückfahrt.
+- Die vorhandene OBS-Anbindung mit realen Studio-Szenen prüfen. Manuelle Schnitte, Übergänge, Gruppen und verschachtelte Szenen einbeziehen.
+- Die Rückfahrt nach drei Sekunden Zielverlust mit einem Testsignal abnehmen. Bisher kann pro Kamera eine OBS-Quelle überwacht werden. Bei mehreren Eingängen derselben Kamera die Freigabe auf alle Eingänge erweitern und bei unklarem Status sperren.
+- Den automatischen Wechsel der Einstellungsgröße mit Mindesthaltezeiten und einer manuellen Übersteuerung ergänzen.
 - Zwei Kameras auf dieselbe Person abstimmen. Ohne sichere Zuordnung keine automatische Übernahme. Bildgröße auf der Kamera außerhalb des Programms vorbereiten. Eine unabhängige Reserve vorsehen.
 - Mobile Web-App mit QR-Kopplung, Live-Vorschau, Zielrahmen, Presets und bestätigten Direktschnitten. Companion und Stream Deck über die gemeinsame Steuerung anbinden. Authentisierte TLS-Verbindungen für die reale Regie verwenden.

@@ -20,9 +20,9 @@ if [[ "${1:-}" = probe ]]; then
     build Tests/Probe.m -o .build/probe
     exit 0
 fi
-app=".build/PTZ Track.app"
+app="PTZ-Track.app"
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
-build Sources/Main.m Sources/SonyHTTP.m Sources/VISCA.c -lcurl -o "$app/Contents/MacOS/PTZTrack"
+build Sources/Main.m Sources/Regie.m Sources/SonyHTTP.m Sources/VISCA.c -lcurl -o "$app/Contents/MacOS/PTZTrack"
 codesign --force --sign - "$app"
 if [[ "${1:-}" = run ]]; then open "$app"; fi

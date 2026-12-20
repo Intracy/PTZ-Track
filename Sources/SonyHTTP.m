@@ -14,7 +14,9 @@ static size_t appendChunk(char *ptr,size_t size,size_t n,void *buffer){
     if(inet_pton(AF_INET,self.ip.UTF8String,&address)!=1)return @"IPv4 erforderlich";
     NSString *base=[NSString stringWithFormat:@"http://%@/",self.ip];
     NSString *path=@"command/inquiry.cgi?inq=ptzf";
-    if(!position){
+    if(self.recall>=1 && self.recall<=256){
+        path=[NSString stringWithFormat:@"command/presetposition.cgi?PresetCall=%d,10",self.recall];
+    }else if(!position){
         // Finite steps stop mechanically at the target, even on a lost HTTP reply.
         if(d.pan||d.tilt){
             int x=MAX(-48,MIN(48,6*d.pan)),y=MAX(-36,MIN(36,-6*d.tilt));
