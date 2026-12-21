@@ -148,7 +148,85 @@ static void checkMotor(void){
     puts("PASS: automatic CGI motion, no file/stale/partial login, stop, recovery, 401, probe and single-step isolation");
 }
 @end
+static void checkDiscovery(void){
+    NSString *packet=@"\002MAC:02-00-00-00-00-01\u00ffINFO:network\u00ffMODEL:SRG-X400\u00ffIPADR:192.0.2.10\u00ffNAME:Stage\u00ffWRITE:off\u00ff\003";
+    NSDictionary *(^parse)(NSString *)=^NSDictionary *(NSString *s){
+        return [Discovery cameraFromData:[s dataUsingEncoding:NSISOLatin1StringEncoding]];
+    };
+    NSDictionary *cam=parse(packet);
+    assert([cam[@"mac"] isEqual:@"020000000001"]&&[cam[@"ip"] isEqual:@"192.0.2.10"]);
+    assert([cam[@"model"] isEqual:@"SRG-X400"]&&[cam[@"name"] isEqual:@"Stage"]);
+    for(NSString *bad in @[@"CONTROLLER",@"RM-IP500"])
+        assert(!parse([packet stringByReplacingOccurrencesOfString:@"SRG-X400" withString:bad]));
+    assert(!parse([packet stringByReplacingOccurrencesOfString:@"192.0.2.10" withString:@"bad"]));
+    assert(!parse([packet stringByReplacingOccurrencesOfString:@"MAC:" withString:@"MAC:x"]));
+    assert(!parse(@"\002ENQ:network\u00ff\003"));
+    puts("PASS: Sony discovery response, controller filtering and invalid data");
+}
+
+@interface ClipController:Controller
+@property int frames;
+@end
+@implementation ClipController
+- (void)show:(CGImageRef)img boxes:(NSData *)boxes count:(int)n stamp:(double)stamp hints:(FrameHints)hints{
+    assert(img && CGImageGetWidth(img)==640 && !armed);
+    self.frames++;
+}
+@end
+
+@implementation Studio (MultiTest)
+- (void)runMultiple{
+    cameras=@[[ClipController new],[ClipController new],[ClipController new]];
+    Feed *sessions[3];
+    for(int i=0;i<3;i++){
+        Controller *c=cameras[i];
+        c->number=i+1;c->studio=self;c->camera.fd=-1;
+        c->autoPTZ=(id)[Field new];c->autoPTZ.state=1;
+        c->analysis=dispatch_queue_create("ptz.vision.test",DISPATCH_QUEUE_SERIAL);
+        c->slot=dispatch_semaphore_create(1);
+        c->status=(id)[Field new];
+        [c begin:i==1?@".build/libx265.mp4":@".build/libx264.mp4" isLive:NO];
+        sessions[i]=c->feed;
+    }
+    double timeout=clockNow()+8;
+    for(int turns=0;clockNow()<timeout;turns++){
+        [self selectCamera:turns%3];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+        int finished=0;
+        for(Controller *c in cameras)finished+=[c->status.stringValue isEqual:@"Dateiende"];
+        if(finished==3)break;
+    }
+    for(int i=0;i<3;i++){
+        Controller *c=cameras[i];
+        assert(c->feed==sessions[i] && [(ClipController *)c frames]>0 && [c->status.stringValue isEqual:@"Dateiende"]);
+        c->host=[NSString stringWithFormat:@"192.0.2.%d",i+1];c->live=YES;
+    }
+    assert([self inUse:@"192.0.2.1" except:cameras[1]] && ![self inUse:@"192.0.2.1" except:cameras[0]]);
+    // Synthetic detections make tracking independent of the test clips and Vision model.
+    for(int step=0;step<12;step++){
+        [self selectCamera:step%3];
+        for(Controller *c in cameras){
+            Box target={.5+.28*(c->number-2),.48,.18,.5,.9,false};
+            c->drive=follow(&c->track,&target,1,1+step*.05,1,1,.08);
+        }
+    }
+    for(Controller *c in cameras)assert(reliable(&c->track));
+    assert(cameras[0]->drive.pan<0 && cameras[1]->drive.pan==0 && cameras[2]->drive.pan>0);
+    [cameras[1] stop:self];
+    assert(cameras[0]->autoPTZ.state && !cameras[1]->autoPTZ.state && cameras[2]->autoPTZ.state);
+    [self stopAll:nil];
+    for(Controller *c in cameras){
+        assert(!c->autoPTZ.state && !c->armed && !c->drive.pan && reliable(&c->track));
+        [c disconnect];
+    }
+    puts("PASS: three concurrent video pipelines, independent tracks, switching, duplicate host and stop scope");
+}
+@end
+
 int main(void){
-    @autoreleasepool {checkMotor();checkHead();[[Controller new] runTests];}
+    @autoreleasepool {
+        checkMotor();checkHead();[[Controller new] runTests];
+        checkDiscovery();[[Studio new] runMultiple];
+    }
     return 0;
 }

@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import "Feed.h"
+#import "Discovery.h"
 #import "Detect.h"
 #import "VISCA.h"
 #import "SonyHTTP.h"
@@ -20,17 +21,41 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 @property(strong) NSImage *photo;
 @property Box box;
 @property Composition framing;
-@property BOOL found,locked;
+@property BOOL found,locked,primary,running;
+@property NSInteger number;
+@property(copy) NSString *badge,*emptyText;
+@property(copy) void (^selectCamera)(void);
 @end
 @implementation Monitor
 - (BOOL)isFlipped{return YES;}
+- (void)resetCursorRects{
+    if(!_primary)[self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+- (void)mouseDown:(NSEvent *)event{if(!_primary && _selectCamera)_selectCamera();}
+- (BOOL)accessibilityPerformPress{
+    if(!_primary&&_selectCamera)_selectCamera();
+    return YES;
+}
+- (void)drawBadge{
+    NSString *name=[NSString stringWithFormat:@"CAM %ld   ·   %@",(long)_number,_badge?:@"Frei"];
+    NSColor *color=_running?mint():NSColor.whiteColor;
+    NSDictionary *attrs=@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],NSForegroundColorAttributeName:color};
+    NSSize size=[name sizeWithAttributes:attrs];
+    [[NSColor colorWithWhite:.035 alpha:.84] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(10,10,size.width+20,25) xRadius:6 yRadius:6] fill];
+    [name drawAtPoint:NSMakePoint(20,15) withAttributes:attrs];
+    if(_primary){
+        [[mint() colorWithAlphaComponent:.85] setStroke];
+        [NSBezierPath strokeRect:NSInsetRect(self.bounds,.5,.5)];
+    }
+}
 - (void)drawRect:(NSRect)dirty{
     [[NSColor colorWithWhite:.055 alpha:1] setFill];NSRectFill(self.bounds);
     if(!_photo){
-        NSString *s=@"Noch kein Signal";
-        NSDictionary *style=@{NSFontAttributeName:[NSFont systemFontOfSize:18],NSForegroundColorAttributeName:NSColor.secondaryLabelColor};
+        NSString *s=_emptyText?:@"Noch kein Signal";
+        NSDictionary *style=@{NSFontAttributeName:[NSFont systemFontOfSize:_primary?17:13],NSForegroundColorAttributeName:NSColor.secondaryLabelColor};
         [s drawAtPoint:NSMakePoint((self.bounds.size.width-[s sizeWithAttributes:style].width)/2,self.bounds.size.height/2-12) withAttributes:style];
-        return;
+        [self drawBadge];return;
     }
     NSSize a=_photo.size;CGFloat scale=MIN(self.bounds.size.width/a.width,self.bounds.size.height/a.height);
     CGFloat w=a.width*scale,h=a.height*scale;
@@ -52,8 +77,9 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
         [(_locked?mint():NSColor.systemOrangeColor) setStroke];
         NSBezierPath *path=[NSBezierPath bezierPathWithRect:NSMakeRect(rect.origin.x+(_box.x-_box.w/2)*w,
             rect.origin.y+(_box.y-_box.h/2)*h,_box.w*w,_box.h*h)];
-        path.lineWidth=2.5;[path stroke];
+        path.lineWidth=_primary?2.5:1.5;[path stroke];
     }
+    [self drawBadge];
 }
 @end
 
@@ -82,7 +108,31 @@ static void installWindowControls(NSWindow *window){
     [window addTitlebarAccessoryViewController:accessory];
 }
 
-@interface Controller:NSObject<NSApplicationDelegate,NSWindowDelegate>{
+@class Controller;
+@interface Studio:NSObject<NSApplicationDelegate,NSWindowDelegate>{
+    NSWindow *win;
+    NSArray<Controller *> *cameras;
+    NSInteger selected;
+    NSSegmentedControl *switcher;
+    NSPanel *settings;
+    NSTextField *scanState;
+    NSScrollView *results;
+    NSButton *searchButton;
+    NSArray<NSDictionary *> *devices;
+    NSArray<NSTextField *> *assignments;
+}
+- (BOOL)inUse:(NSString *)host except:(Controller *)camera;
+- (BOOL)hasOtherOBS:(Controller *)sender;
+- (void)settings:(id)sender;
+- (void)stopAll:(id)sender;
+@end
+
+@interface Controller:NSObject{
+    @package
+    __weak Studio *studio;
+    NSView *panel;
+    NSInteger number;
+    NSTimer *timer;
     NSWindow *win;
     Regie *obs;
     NSPanel *obsPanel;
@@ -110,7 +160,7 @@ static void installWindowControls(NSWindow *window){
     BOOL busy;
     NSUInteger generation;
     double nextStep;
-    BOOL live,armed,testing,upperMode,probing;
+    BOOL live,armed,testing,upperMode,probing,loginRequired;
     double trialEnd;
     double latest,lastRate;
     int analyzed,revision;
@@ -120,6 +170,9 @@ static void installWindowControls(NSWindow *window){
 @end
 @implementation Controller
 - (void)put:(NSView *)v x:(int)x y:(int)y w:(int)w h:(int)h{
+    // The control strip stays on the right, with a second video column to its left.
+    if(x>=386 && v!=status)x+=352;
+    if(v==address||v==framingInfo||v==stats)w+=352;
     v.frame=NSMakeRect(x,y,w,h);
     if(v==screen)v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     else if(y>=139){
@@ -129,27 +182,22 @@ static void installWindowControls(NSWindow *window){
     }else{
         v.autoresizingMask=(v==obsStatus)?NSViewMinXMargin:NSViewWidthSizable;
     }
-    [win.contentView addSubview:v];
+    [panel addSubview:v];
 }
-- (void)applicationDidFinishLaunching:(NSNotification *)n{
+- (NSString *)key:(NSString *)base{
+    return number<=1?base:[base stringByAppendingFormat:@".%ld",(long)number];
+}
+- (void)attach:(NSWindow *)window studio:(Studio *)owner number:(NSInteger)index{
+    win=window;studio=owner;number=index;
+    panel=[[NSView alloc] initWithFrame:win.contentView.bounds];
+    panel.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    [win.contentView addSubview:panel];
     camera.fd=-1;
     obs=[Regie new];
     slot=dispatch_semaphore_create(1);
     analysis=dispatch_queue_create("ptz.vision",DISPATCH_QUEUE_SERIAL);
-    win=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,655)
-        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
-        backing:NSBackingStoreBuffered defer:NO];
-    win.contentMinSize=NSMakeSize(1000,655);
-    win.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;
-    win.title=@"PTZ Track   •   Sony SRG-X400";
-    win.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    win.backgroundColor=[NSColor colorWithRed:.075 green:.105 blue:.13 alpha:1];
-    win.releasedWhenClosed=NO;win.delegate=self;
-    installWindowControls(win);
-    NSTextField *title=label(@"PTZ Track",24,YES);title.textColor=mint();
-    [self put:title x:22 y:603 w:160 h:34];
     status=label(@"Verbinde einen RTSP-Stream oder öffne eine Videodatei.",14,YES);
-    [self put:status x:192 y:607 w:625 h:24];
+    [self put:status x:416 y:607 w:438 h:24];
     [self put:[NSButton buttonWithTitle:@"OBS-Regie …" target:self action:@selector(openOBS:)] x:826 y:604 w:152 h:32];
     obsStatus=label(@"OBS aus",12,NO);
     [self put:obsStatus x:600 y:95 w:380 h:22];
@@ -162,7 +210,7 @@ static void installWindowControls(NSWindow *window){
         app->onAir.enabled=app->obs.connected;
         if(!app->obs.connected)app->onAir.state=NSControlStateValueOff;
     };
-    address=[NSTextField textFieldWithString:[NSUserDefaults.standardUserDefaults stringForKey:@"lastEndpoint"]?:@""];address.placeholderString=@"rtsp://Kamera:554/media/video1";
+    address=[NSTextField textFieldWithString:[NSUserDefaults.standardUserDefaults stringForKey:[self key:@"lastEndpoint"]]?:@""];address.placeholderString=@"rtsp://Kamera:554/media/video1";
     user=[NSTextField textFieldWithString:@""];user.placeholderString=@"Benutzer";
     password=[NSSecureTextField new];password.placeholderString=@"Passwort";
     for(NSTextField *field in @[user,password]){
@@ -175,14 +223,16 @@ static void installWindowControls(NSWindow *window){
     start=[NSButton buttonWithTitle:@"Verbinden" target:self action:@selector(connect:)];
     [self put:start x:760 y:561 w:114 h:31];
     [self put:[NSButton buttonWithTitle:@"Datei …" target:self action:@selector(file:)] x:880 y:561 w:100 h:31];
-    screen=[Monitor new];[self put:screen x:22 y:139 w:728 h:410];
+    screen=[Monitor new];screen.number=number;
+    screen.accessibilityElement=YES;screen.accessibilityRole=NSAccessibilityButtonRole;
+    screen.wantsLayer=YES;screen.layer.cornerRadius=9;screen.layer.masksToBounds=YES;
     [self put:label(@"BILDAUSSCHNITT",11,NO) x:772 y:523 w:206 h:19];
     profile=[NSSegmentedControl segmentedControlWithLabels:@[@"Weit",@"⅔",@"Halb",@"Nah"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
     profile.selectedSegment=1;[self put:profile x:770 y:487 w:212 h:32];
     zoomMenu=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     [zoomMenu addItemsWithTitles:@[@"Zoom · wie Bewegung",@"Zoom 1 · sehr langsam",@"Zoom 2 · langsam",@"Zoom 3",@"Zoom 4 · mittel",@"Zoom 5",@"Zoom 6 · schnell",@"Zoom 7 · sehr schnell"]];
     zoomMenu.toolTip=@"Maximales Zoomtempo. Ruhig, Normal und Sport verwenden Stufe 2, 4 und 6.";
-    NSInteger saved=[NSUserDefaults.standardUserDefaults integerForKey:@"zoomSpeedLimit"];
+    NSInteger saved=[NSUserDefaults.standardUserDefaults integerForKey:[self key:@"zoomSpeedLimit"]];
     [zoomMenu selectItemAtIndex:saved>=0&&saved<=7?saved:0];
     zoomMenu.target=self;zoomMenu.action=@selector(change:);
     [self put:zoomMenu x:770 y:450 w:212 h:32];
@@ -208,35 +258,39 @@ static void installWindowControls(NSWindow *window){
     autoPTZ.toolTip=@"Bei bestätigtem Ziel automatisch nachführen. Esc schaltet die Automatik aus.";
     [self put:autoPTZ x:772 y:209 w:205 h:24];
     motorInfo=label(@"Auto · Warte auf Livebild",13,NO);[self put:motorInfo x:772 y:181 w:205 h:25];
-    NSButton *stop=[NSButton buttonWithTitle:@"Stopp   ·   Esc" target:self action:@selector(stop:)];
-    stop.keyEquivalent=@"\033";stop.hasDestructiveAction=YES;
+    NSButton *stop=[NSButton buttonWithTitle:@"Kamera stoppen" target:self action:@selector(stop:)];
+    stop.hasDestructiveAction=YES;
     [self put:stop x:769 y:142 w:213 h:36];
     stats=label(@"Analyse aus   /   Keine Fahrbefehle",14,YES);[self put:stats x:24 y:94 w:565 h:24];
     NSTextField *heading=label(@"POSITION",11,YES);
     [self put:heading x:24 y:57 w:77 h:20];heading.autoresizingMask=NSViewNotSizable;
     placement=[NSSegmentedControl segmentedControlWithLabels:@[@"Mitte",@"Drittel"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
-    placement.selectedSegment=[NSUserDefaults.standardUserDefaults boolForKey:@"automaticThirds"]?1:0;
+    placement.selectedSegment=[NSUserDefaults.standardUserDefaults boolForKey:[self key:@"automaticThirds"]]?1:0;
     placement.toolTip=@"Drittel lässt Platz in Laufrichtung, im Stand in Blickrichtung.";
     [self put:placement x:104 y:52 w:185 h:32];placement.autoresizingMask=NSViewNotSizable;
     framingInfo=label(@"",13,NO);[self put:framingInfo x:305 y:56 w:670 h:22];
     [self updateFraming];
-    [self put:label(@"1–4   Bildausschnitt       Esc   Motoren stoppen       Orange = Kandidat       Grün = bestätigt       Gestrichelte Linie = Zielposition",12,NO) x:24 y:22 w:948 h:20];
-    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e){
-        if(e.keyCode==53){[self stop:e];return nil;}
-        if(self->win.isKeyWindow && ![self->win.firstResponder isKindOfClass:NSTextView.class] && !(e.modifierFlags&NSEventModifierFlagCommand)){
-            int key=e.characters.intValue;
-            if(key>=1&&key<=4){self->profile.selectedSegment=key-1;[self change:self->profile];return nil;}
-        }
-        return e;
-    }];
-    NSTimer *timer=[NSTimer timerWithTimeInterval:.05 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    [self put:label(@"1–4   Bildausschnitt       Esc   Alle Kameras stoppen       Orange = Kandidat       Grün = bestätigt       Gestrichelte Linie = Zielposition",12,NO) x:24 y:22 w:948 h:20];
+    timer=[NSTimer timerWithTimeInterval:.05 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
-    [win center];[win makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
+    [self refreshBadge];
+}
+- (void)refreshBadge{
+    NSString *text=loginRequired?@"Anmeldung":!feed?(address.stringValue.length?@"Bereit":@"Frei"):!latest?@"Kein Signal":
+        armed&&!probing?@"PTZ aktiv":reliable(&track)?@"Verfolgt":track.locked?@"Verdeckt":@"Sucht";
+    NSString *empty=feed?@"Warte auf Bild …":address.stringValue.length?@"Zum Verbinden auswählen":@"Kamera einrichten";
+    if(screen.primary&&!feed)empty=address.stringValue.length?@"Mit „Verbinden“ starten":@"Adresse eingeben oder Einstellungen öffnen";
+    if(loginRequired)empty=@"RTSP-Anmeldung prüfen";
+    if(![screen.badge isEqual:text]||![screen.emptyText isEqual:empty]||screen.running!=(armed&&!probing)){
+        screen.badge=text;screen.emptyText=empty;screen.running=armed&&!probing;
+        screen.accessibilityLabel=[NSString stringWithFormat:@"Kamera %ld · %@",(long)number,text];
+        screen.needsDisplay=YES;
+    }
 }
 - (void)openOBS:(id)sender{
     if(!obsPanel){
         obsPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,442,382) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-        obsPanel.title=@"OBS WebSocket 5 · 127.0.0.1:4455";
+        obsPanel.title=[NSString stringWithFormat:@"CAM %ld · OBS WebSocket 5",(long)number];
         obsPanel.appearance=win.appearance;
         obsPanel.releasedWhenClosed=NO;obsPanel.floatingPanel=YES;
         obsPassword=[NSSecureTextField new];
@@ -280,6 +334,9 @@ static void installWindowControls(NSWindow *window){
     stableSince=lastTarget=0;suggested=lostEvent=returnPending=NO;
     if([obsConnect.title isEqual:@"Trennen"]){
         obsConnect.title=@"Verbinden";obsStatus.stringValue=@"OBS aus";return;
+    }
+    if([studio hasOtherOBS:self]){
+        obsStatus.stringValue=@"OBS ist bereits mit einer anderen Kamera verbunden";return;
     }
     if(!speaker.stringValue.length||!reserve.stringValue.length||[speaker.stringValue isEqual:reserve.stringValue]){
         obsStatus.stringValue=@"Zwei verschiedene Szenen angeben";return;
@@ -348,12 +405,12 @@ static void installWindowControls(NSWindow *window){
 }
 - (void)change:(id)sender{
     if(sender==placement){
-        [NSUserDefaults.standardUserDefaults setBool:placement.selectedSegment==1 forKey:@"automaticThirds"];
+        [NSUserDefaults.standardUserDefaults setBool:placement.selectedSegment==1 forKey:[self key:@"automaticThirds"]];
         [self updateFraming];
         return;
     }
     if(sender==zoomMenu){
-        [NSUserDefaults.standardUserDefaults setInteger:zoomMenu.indexOfSelectedItem forKey:@"zoomSpeedLimit"];
+        [NSUserDefaults.standardUserDefaults setInteger:zoomMenu.indexOfSelectedItem forKey:[self key:@"zoomSpeedLimit"]];
         return;
     }
     if(sender==speed)return;
@@ -431,7 +488,7 @@ static void installWindowControls(NSWindow *window){
     [obs close];obsStatus.stringValue=@"OBS aus";
     onAir.state=NSControlStateValueOff;onAir.enabled=NO;obsConnect.title=@"Verbinden";
     suggested=lostEvent=NO;stableSince=lastTarget=0;
-    [self stop:nil];feed.cancelled=YES;feed=nil;live=NO;
+    [self stop:nil];feed.cancelled=YES;feed=nil;live=NO;loginRequired=NO;
     autoPTZ.enabled=YES;
     if(autoPTZ.state)motorInfo.stringValue=@"Auto · Warte auf Livebild";
     latest=0;track=(Track){0};motors.enabled=trial.enabled=probe.enabled=zoomTest.enabled=NO;start.title=@"Verbinden";
@@ -478,6 +535,7 @@ static void installWindowControls(NSWindow *window){
     armed=YES;motors.title=@"PTZ anhalten";motorInfo.stringValue=@"Prüfe VISCA …";
 }
 - (void)tick:(id)sender{
+    [self refreshBadge];
     trial.title=backend.selectedSegment==0?@"Testschritt":@"Test · 1 s";
     if(!feed)return;
     double now=clockNow();
@@ -586,20 +644,23 @@ static void installWindowControls(NSWindow *window){
     if(![parts.scheme isEqual:@"rtsp"] || !parts.host.length || parts.user || parts.password || parts.fragment){
         status.stringValue=@"RTSP-Adresse ohne Zugangsdaten eingeben.";return;
     }
+    if([studio inUse:parts.host except:self]){
+        status.stringValue=@"Diese Kamera ist bereits verbunden.";return;
+    }
     host=parts.host;
-    if(!parts.query.length)[NSUserDefaults.standardUserDefaults setObject:input forKey:@"lastEndpoint"];
+    if(!parts.query.length)[NSUserDefaults.standardUserDefaults setObject:input forKey:[self key:@"lastEndpoint"]];
     if(user.stringValue.length){parts.user=user.stringValue;parts.password=password.stringValue;}
     if(!parts.string.length){status.stringValue=@"Ungültige Adresse";return;}
     [self begin:parts.string isLive:YES];
 }
 - (void)file:(id)sender{
     [self disconnect];
-    NSOpenPanel *panel=NSOpenPanel.openPanel;
-    if([panel runModal]==NSModalResponseOK)[self begin:panel.URL.path isLive:NO];
+    NSOpenPanel *chooser=NSOpenPanel.openPanel;
+    if([chooser runModal]==NSModalResponseOK)[self begin:chooser.URL.path isLive:NO];
 }
 - (void)begin:(NSString *)input isLive:(BOOL)isLive{
     [win makeFirstResponder:nil];
-    feed=[Feed new];Feed *session=feed;
+    loginRequired=NO;feed=[Feed new];Feed *session=feed;
     live=isLive;BOOL tcp=transport.selectedSegment==0;
     autoPTZ.enabled=live;
     motorInfo.stringValue=live&&autoPTZ.state?@"Auto · Warte auf Livebild":@"Nur Bildanalyse";
@@ -646,8 +707,17 @@ static void installWindowControls(NSWindow *window){
                     });
                 }];
                 if(session.cancelled)break;
+                BOOL denied=isLive&&(error==AVERROR_HTTP_UNAUTHORIZED||error==AVERROR_HTTP_FORBIDDEN);
                 dispatch_async(self->analysis,^{dispatch_async(dispatch_get_main_queue(),^{
                     if(self->feed!=session)return;
+                    if(denied){
+                        // Never retry rejected credentials in the background.
+                        [self disconnect];self->loginRequired=YES;
+                        self->status.stringValue=error==AVERROR_HTTP_UNAUTHORIZED?
+                            @"RTSP 401 · Benutzer und Passwort prüfen, dann verbinden.":
+                            @"RTSP 403 · Zugriffsrechte der Kamera prüfen.";
+                        [self refreshBadge];return;
+                    }
                     self->obs.program=NO;self->onAir.state=NSControlStateValueOff;
                     self->stableSince=self->lastTarget=0;self->suggested=self->lostEvent=NO;
                     if(self->obs.connected)self->obsStatus.stringValue=@"OBS · Nur Vorschau";
@@ -657,7 +727,7 @@ static void installWindowControls(NSWindow *window){
                     self->screen.photo=nil;self->latest=0;self->motors.enabled=self->trial.enabled=NO;self->info.stringValue=@"Kein Signal";
                     self->status.stringValue=[NSString stringWithFormat:@"RTSP nicht verfügbar (%d) · LAN-Zugriff und Adresse prüfen · Neuer Versuch …",error];
                 });});
-                if(!isLive)break;
+                if(!isLive||denied)break;
                 retries=frames?0:MIN(4,retries+1);
                 for(int i=0;i<10*(1<<retries)&&!session.cancelled;i++)[NSThread sleepForTimeInterval:.1];
             }
@@ -692,15 +762,13 @@ static void installWindowControls(NSWindow *window){
         analyzed=0;lastRate=now;
     }
 }
-- (void)windowWillClose:(NSNotification *)note{
-    if(note.object==win){
-        [self disconnect];
-        [obsPanel close];
-    }
+- (void)closeCamera{
+    [timer invalidate];timer=nil;
+    [self disconnect];[obsPanel close];
 }
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app{return YES;}
-- (void)applicationWillTerminate:(NSNotification *)note{[self disconnect];}
 @end
+
+#import "Studio.inc"
 
 int main(void){
     @autoreleasepool{
@@ -709,6 +777,8 @@ int main(void){
         NSMenu *menu=[NSMenu new];
         NSMenuItem *root=[menu addItemWithTitle:@"PTZ Track" action:nil keyEquivalent:@""];
         root.submenu=[NSMenu new];
+        NSMenuItem *preferences=[root.submenu addItemWithTitle:@"Einstellungen …" action:@selector(settings:) keyEquivalent:@","];
+        [root.submenu addItem:NSMenuItem.separatorItem];
         [root.submenu addItemWithTitle:@"PTZ Track beenden" action:@selector(terminate:) keyEquivalent:@"q"];
         NSMenuItem *edit=[menu addItemWithTitle:@"Bearbeiten" action:nil keyEquivalent:@""];
         edit.submenu=[[NSMenu alloc] initWithTitle:@"Bearbeiten"];
@@ -724,7 +794,7 @@ int main(void){
         fullscreen.keyEquivalentModifierMask=NSEventModifierFlagControl|NSEventModifierFlagCommand;
         app.windowsMenu=windows.submenu;
         app.mainMenu=menu;
-        Controller *delegate=[Controller new];app.delegate=delegate;[app run];
+        Studio *delegate=[Studio new];app.delegate=delegate;preferences.target=delegate;[app run];
     }
     return 0;
 }

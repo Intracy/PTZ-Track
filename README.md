@@ -1,6 +1,6 @@
 # PTZ Track für macOS
 
-Lokales Personentracking für die Sony SRG-X400. Die Mac-App verwendet FFmpeg für RTSP (TCP/UDP), Apple Vision für die Erkennung und Sony CGI für kontinuierliches Schwenken, Neigen und Zoomen. Kein Cloud-Dienst, keine Videoaufzeichnung.
+Lokales Personentracking für bis zu drei Sony SRG-X400 gleichzeitig. Die Mac-App verwendet FFmpeg für RTSP (TCP/UDP), Apple Vision für die Erkennung und Sony CGI für kontinuierliches Schwenken, Neigen und Zoomen. Kein Cloud-Dienst, keine Videoaufzeichnung.
 
 ## Start
 
@@ -21,8 +21,19 @@ Alternativ nach dem Klonen im Finder „Start.command“ doppelklicken. Der Star
 2. TCP oder UDP wählen und **Verbinden** drücken. Sony CGI benötigt Benutzer und Passwort der Kamera. Bei ungeschütztem RTSP kannst du diese auch nach dem Verbinden eingeben. Die Eingabe mit Return abschließen. Während du die Anmeldedaten bearbeitest, wartet die Automatik.
 3. Orange markiert den Kandidaten. Grün bedeutet mindestens drei eindeutige Treffer über mindestens 250 ms, mit höchstens 150 ms Abstand. Die automatische Freigabe greift beim nächsten Steuertakt (50 ms). Im gewünschten Ausschnitt bleibt die Kamera ruhig. Bei Verdeckung oder uneindeutiger Zuordnung pausieren die Korrekturen bis zur erneuten Bestätigung. Nach drei Sekunden ohne Zuordnung beginnt eine neue Suche. Die Verfolgung ist geometrisch, ohne Gesichtserkennung. Bei Kreuzungen, Verdeckungen und harten Bildschnitten sind Zielwechsel möglich.
 4. Über 1–4 zwischen Weit, Zwei-Drittel, Halb und Nah wechseln. Die ersten beiden messen die Körperhöhe (45 % bzw. 66,7 %), die anderen die Oberkörperhöhe (70 % bzw. 86 %). Bei fehlendem Ganzkörpertreffer verwendet die App im Standardmodus den Oberkörper und sperrt dann den Zoom. „Ruhig“, „Normal“ und „Sport“ ändern Totzone und Reaktion.
-5. **Esc**, **Stopp** oder **PTZ anhalten** schalten die Automatik aus. Zum Fortsetzen „PTZ automatisch“ wieder anhaken oder bei grünem Rahmen manuell freigeben. Die App sendet getrennte Stoppbefehle für den Kamerakopf und den Zoom. Ein manuell ausgelöster Testschritt fährt bis zur Zielposition. Nach einem reinen Bildausfall startet die eingeschaltete Automatik mit einer frischen Zielbestätigung erneut. Bei einem Steuerfehler, Protokollwechsel, Preset-Abruf, **Position**, **Testschritt** oder **Zoom testen** bleibt die Automatik aus. Für diese Tests vorher den Haken entfernen. Videodateien lösen keine Fahrten aus.
+5. **Esc** oder **Alle stoppen** schaltet die PTZ-Automatik für alle Kameras aus. **Kamera stoppen** und **PTZ anhalten** wirken auf die ausgewählte Kamera. Zum Fortsetzen „PTZ automatisch“ wieder anhaken oder bei grünem Rahmen manuell freigeben. Die App sendet getrennte Stoppbefehle für den Kamerakopf und den Zoom. Ein manuell ausgelöster Testschritt fährt bis zur Zielposition. Nach einem reinen Bildausfall startet die eingeschaltete Automatik mit einer frischen Zielbestätigung erneut. Bei einem Steuerfehler, Protokollwechsel, Preset-Abruf, **Position**, **Testschritt** oder **Zoom testen** bleibt die Automatik aus. Für diese Tests vorher den Haken entfernen. Videodateien lösen keine Fahrten aus.
 6. Nur vertrauenswürdige lokale Netze verwenden. Die Kamera-Protokolle sind hier unverschlüsselt. Zugangsdaten bleiben im laufenden Prozess. Die letzte RTSP-Adresse ohne Benutzerinfo und Query wird lokal in den Mac-Einstellungen gespeichert. Deshalb nie geheime Tokens in den Pfad schreiben. Nach der Probe die App beenden. Keine echten Adressen, Passwörter oder Aufnahmen einchecken.
+
+## Kamerasuche und Multiview
+
+1. **Einstellungen** (⌘,) öffnet die Sony-Suche. Sie übernimmt das Suchverfahren des [Sony PTZ IP Setup Tool](https://github.com/Intracy/Sony-PTZ-IP-Setup-Tool) direkt in die Mac-App. Die App sendet auf aktiven IPv4-Netzen die Anfrage `ENQ:network` per UDP-Broadcast an Port 52380. Sie ändert keine Netzwerkeinstellungen. Broadcasts bleiben meist im lokalen Teilnetz. Bei fehlender Antwort die RTSP-Adresse von Hand eingeben.
+2. In der Zeile einer Kamera **CAM 1**, **CAM 2** oder **CAM 3** auswählen. Die App übernimmt die Adresse für `/media/video1`. Ein bereits verbundener Platz muss vor dem Wechsel getrennt werden. Für jede Kamera nur einen Platz verwenden. Die App prüft auf doppelte Hostnamen bzw. identische IP-Adressen.
+3. **Fertig** wählen. Für reine Bildanalyse zuerst **Esc** drücken. Auf jedem Platz bei Bedarf den Stream-Pfad anpassen, die Zugangsdaten eintragen und **Verbinden** wählen. Bei RTSP 401 oder 403 endet der Verbindungsversuch. Anmeldung oder Rechte prüfen und erneut verbinden. Die App merkt sich die Adressen je Platz. Passwörter werden beim Trennen gelöscht.
+4. Eine kleine Vorschau anklicken oder **⌘1**, **⌘2**, **⌘3** drücken. Das große Bild und die Bedienelemente wechseln gemeinsam. Die Tasten **1–4** ändern die Einstellungsgröße der großen Ansicht. Das Umschalten lässt alle laufenden Verbindungen, Tracker und Motorfreigaben unverändert.
+
+Jeder Platz hat eine eigene Personenauswahl, Bildgestaltung, Geschwindigkeit, Zoomgrenze und PTZ-Steuerung. Die Kameras können unterschiedliche Personen erfassen. Es gibt keinen Abgleich der Identität zwischen Perspektiven. Das Kürzel **PTZ aktiv** zeigt die Motorfreigabe auch im kleinen Bild an. **Esc** lässt die Bildanalyse weiterlaufen und schaltet zusätzlich die OBS-Live-Freigabe aus.
+
+Die OBS-Regie lässt sich jeweils mit einer Kamera verbinden. Ein Klick auf eine andere Vorschau löst keinen Szenenwechsel aus. Für den Wechsel der Regiekamera zuerst die bisherige OBS-Verbindung trennen.
 
 ## Position und Blickraum
 
@@ -84,6 +95,6 @@ bash build.sh probe
 .build/probe /Pfad/zum/Testclip.mp4
 ```
 
-Die Tests prüfen die automatische Motorfreigabe mit einem simulierten CGI-Endpunkt und den Regler mit künstlichen Bewegungen und dekodieren erzeugte H.264- und H.265-Clips. Die Probe wertet bis zu 60 Frames mit Vision aus und schickt keine Fahrbefehle. Die Simulation benötigt Python 3, für ihren QR-Test optional ReportLab.
+Die Tests prüfen die Sony-Antworten, drei parallele Videopfade, unabhängige simulierte Zielpositionen, das Umschalten sowie den Einzel- und Gesamtstopp. Sie prüfen die automatische Motorfreigabe mit einem simulierten CGI-Endpunkt und den Regler mit künstlichen Bewegungen und dekodieren erzeugte H.264- und H.265-Clips. Die Probe wertet bis zu 60 Frames mit Vision aus und schickt keine Fahrbefehle. Die Simulation benötigt Python 3, für ihren QR-Test optional ReportLab.
 
 [Sony SRG-X400 Support](https://www.sony.com/electronics/support/ptz-and-remote-cameras-ptz-cameras/srg-x400) · [Sony CGI Command List](https://pro.sony/support/res/manuals/E776/ba2eb983d7ce445ab18afc783c068418/E7761001M.pdf)
