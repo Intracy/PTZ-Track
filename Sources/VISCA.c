@@ -32,6 +32,12 @@ static int inquire(Sony *s){
     uint8_t b[]={0x81,9,6,0x12,0xff};
     return packet(s,b,sizeof b);
 }
+void sonyQueryZoom(Sony *s){
+    if(s->fd<0||s->missing!=0)return;
+    const uint8_t b[]={0x81,9,4,0x47,0xff};
+    s->zoomQuery=s->seq;
+    if(!packet(s,b,sizeof b))s->zoomQuery=0;
+}
 static int position(const uint8_t *b){
     return (int16_t)((b[0]<<12)|(b[1]<<8)|(b[2]<<4)|b[3]);
 }
@@ -68,6 +74,14 @@ int sonyUpdate(Sony *s,Drive d,double now){
         uint32_t reply;
         memcpy(&reply,b+4,4);
         reply=ntohl(reply);
+        // Inquiry replies are not motion acknowledgements, including late replies.
+        if(b[9]==0x50&&n==15){
+            if(s->zoomQuery&&reply==s->zoomQuery){
+                s->wide=position(b+10)==0;
+                s->zoomQuery=0;
+            }
+            continue;
+        }
         if(reply>=s->seq || s->seq-reply>2)continue;
         if(s->missing<0 && (b[9]!=0x50||n<19))continue;
         if(s->missing<0){s->pan=position(b+n-9);s->tilt=position(b+n-5);}

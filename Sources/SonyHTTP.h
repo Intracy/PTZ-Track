@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "Tracking.h"
 @interface SonyHTTP:NSObject
-@property int recall;
+- (int)zoomPosition; // -1 when the camera does not report a position
 @property(copy) NSString *ip,*user,*password;
 - (NSString *)request:(Drive)drive position:(BOOL)position;
 - (NSString *)moveZoom:(int)speed;

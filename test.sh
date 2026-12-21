@@ -15,6 +15,8 @@ clang -std=c11 -O2 -Wall -Wextra -Werror -ISources Tests/Head.c Sources/Tracking
 .build/head
 clang -fobjc-arc -Wall -ISources -framework Foundation Tests/Commands.m Sources/SonyHTTP.m -lcurl -o .build/commands
 .build/commands
+clang -std=gnu11 -Wall -Wextra -Werror -ISources Tests/WideVISCA.c Sources/VISCA.c -o .build/wide-visca
+.build/wide-visca
 bash build.sh auto-test
 bash build.sh decode
 for codec in libx264 libx265; do

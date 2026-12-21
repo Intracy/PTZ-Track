@@ -11,7 +11,9 @@ static NSMutableArray<NSNumber *> *lens;
 static BOOL failStart;
 static int failStops;
 static NSMutableArray<NSString *> *head;
+static int mockZoom;
 @implementation SonyHTTP
+- (int)zoomPosition{return mockZoom;}
 - (NSString *)movePanTilt:(Drive)d{
     @synchronized(head){
         [head addObject:[NSString stringWithFormat:@"%d,%d",d.pan,d.tilt]];
@@ -90,12 +92,95 @@ static void checkMotor(void){
 @implementation Field
 @end
 
+@interface Broadcast:Regie
+@property int reserveCalls;
+@end
+@implementation Broadcast
+- (BOOL)connected{return YES;}
+- (void)take:(NSString *)scene live:(BOOL)live{
+    if([scene isEqual:@"Reserve"]&&live)self.reserveCalls++;
+}
+@end
+
 @implementation Controller (AutoTest)
 - (void)waitForRequest{
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:1];
     while((busy||headMotor) && deadline.timeIntervalSinceNow>.90)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
     assert(!busy);
+}
+- (void)runRecoveryTests{
+    camera.fd=-1;live=YES;feed=[Feed new];
+    motorInfo=(id)[Field new];profile=(id)[Field new];
+    autoPTZ=(id)[Field new];autoPTZ.state=1;
+    user=(id)[Field new];password=(id)[Field new];
+    user.stringValue=password.stringValue=@"test";
+    result=@"OK";[head removeAllObjects];[lens removeAllObjects];
+    obs=[Broadcast new];obs.program=YES;obs.reserve=@"Reserve";
+    assert(![self trackingDriveAt:clockNow()].zoom);
+    for(int shot=0;shot<4;shot++){
+        profile.selectedSegment=shot;
+        double now=clockNow();
+        track=(Track){0};
+        Box b={.5,.48,.18,.5,.9,false};
+        latest=now;
+        for(int i=0;i<7;i++)drive=follow(&track,&b,1,now-.3+i*.05,shot,1,.08);
+        assert(reliable(&track));
+        [self tick:nil];assert(armed&&lastLock);
+        // The track expires, the controller remembers the loss across that reset.
+        drive=follow(&track,NULL,0,now+3.01,shot,1,.08);
+        assert(!track.active);
+        nextZoomRead=now+100;
+        latest=lastLock+2.99;
+        assert(![self trackingDriveAt:latest].zoom);
+        latest=lastLock+3;
+        Drive d=[self trackingDriveAt:latest];
+        assert(d.zoom==-1&&!d.pan&&!d.tilt);
+        assert([self trackingDriveAt:latest+.26].zoom==0);
+        latest+=60.1;
+        assert(![self trackingDriveAt:latest].zoom&&searchTimeout);
+        [self stop:nil];assert(!lastLock&&!searchStart&&!searchTimeout);
+    }
+    // Real motor worker with simulated CGI, current frames and an expired subject.
+    latest=clockNow();armed=YES;http=[SonyHTTP new];mockZoom=0x2000;
+    zoomMotor=[[ContinuousMotor alloc] initWithCamera:http group:Lens];
+    headMotor=[[ContinuousMotor alloc] initWithCamera:http group:PanTilt];
+    [self resetSearch:latest-3.1];lastTarget=latest-3.1;
+    for(int i=0;i<5;i++){
+        latest=clockNow();[self tick:nil];
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.04]];
+    }
+    @synchronized(lens){assert(([lens isEqual:@[@(-1)]]));}
+    assert([(Broadcast *)obs reserveCalls]==1&&obs.program);
+    obs=nil;
+    // A single candidate must not cause zoom pumping. A confirmed lock stops it.
+    Box b={.5,.48,.25,.86,.92,false};
+    latest=clockNow();drive=follow(&track,&b,1,latest,3,1,.08);
+    assert([self trackingDriveAt:latest].zoom==-1);
+    for(int i=1;i<=6;i++)drive=follow(&track,&b,1,latest+i*.05,3,1,.08);
+    assert(reliable(&track));[self resetSearch:track.seen];
+    assert(!searchStart&&armed&&profile.selectedSegment==3);
+    [NSThread sleepForTimeInterval:.06];
+    @synchronized(lens){assert(([lens isEqual:@[@(-1),@0]]));}
+    track=(Track){0};latest=clockNow();[self resetSearch:latest-3.1];
+    [self tick:nil];
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.08]];
+    mockZoom=0;nextZoomRead=0;latest=clockNow();[self tick:nil];
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]];
+    latest=clockNow();[self tick:nil];
+    assert(wideEnd&&armed);
+    [self resetSearch:latest-2.7];[self tick:nil];
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.08]];
+    assert(wideEnd&&!searchStart);
+    latest=clockNow();lastLock=latest-4;[self tick:nil];
+    [NSThread sleepForTimeInterval:.05];
+    @synchronized(lens){assert(([lens isEqual:@[@(-1),@0,@(-1),@0]]));}
+    [self resetSearch:clockNow()-4];mockZoom=-1;latest=clockNow();[self tick:nil];
+    [NSThread sleepForTimeInterval:.055];
+    latest=clockNow()-.31;[self tick:nil];
+    assert(!armed&&!lastLock&&!searchStart&&!head.count);
+    assert(([lens isEqual:@[@(-1),@0,@(-1),@0,@(-1),@0]]));
+    puts("PASS: all shots, on-air recovery, 3 s delay, stable lock, wide end, no pan/tilt, timeout and stale feed");
 }
 - (void)runTests{
     camera.fd=-1;
@@ -226,7 +311,7 @@ static void checkDiscovery(void){
 int main(void){
     @autoreleasepool {
         checkMotor();checkHead();[[Controller new] runTests];
-        checkDiscovery();[[Studio new] runMultiple];
+        [[Controller new] runRecoveryTests];checkDiscovery();[[Studio new] runMultiple];
     }
     return 0;
 }

@@ -136,11 +136,13 @@ static void installWindowControls(NSWindow *window){
     NSWindow *win;
     Regie *obs;
     NSPanel *obsPanel;
-    NSTextField *obsSource,*speaker,*reserve,*obsPassword,*obsStatus,*preset;
+    NSTextField *speaker,*reserve,*obsPassword,*obsStatus;
     NSButton *onAir,*obsConnect;
     double stableSince,lastTarget;
-    BOOL suggested,lostEvent,returnPending;
-    int homeNumber;
+    BOOL suggested,lostEvent;
+    // Survives expiry of the geometric track, never a stop or a new connection.
+    double lastLock,searchStart,nextZoomRead;
+    BOOL readingZoom,wideEnd,searchTimeout;
     Monitor *screen;
     NSTextField *address,*user,*password,*status,*stats,*info,*motorInfo;
     NSSegmentedControl *profile,*speed,*transport,*placement;
@@ -255,7 +257,7 @@ static void installWindowControls(NSWindow *window){
     zoomTest.enabled=NO;[self put:zoomTest x:769 y:235 w:213 h:33];
     autoPTZ=[NSButton checkboxWithTitle:@"PTZ automatisch" target:self action:@selector(toggleAuto:)];
     autoPTZ.state=NSControlStateValueOn;
-    autoPTZ.toolTip=@"Bei bestätigtem Ziel automatisch nachführen. Esc schaltet die Automatik aus.";
+    autoPTZ.toolTip=@"Nach 3 s Zielverlust langsam auszoomen, auch auf Sendung. Esc stoppt alle Kameras.";
     [self put:autoPTZ x:772 y:209 w:205 h:24];
     motorInfo=label(@"Auto · Warte auf Livebild",13,NO);[self put:motorInfo x:772 y:181 w:205 h:25];
     NSButton *stop=[NSButton buttonWithTitle:@"Kamera stoppen" target:self action:@selector(stop:)];
@@ -277,6 +279,7 @@ static void installWindowControls(NSWindow *window){
 }
 - (void)refreshBadge{
     NSString *text=loginRequired?@"Anmeldung":!feed?(address.stringValue.length?@"Bereit":@"Frei"):!latest?@"Kein Signal":
+        wideEnd?@"Weitwinkel":searchTimeout?@"Zoom gestoppt":searchStart?@"Rückzoom":
         armed&&!probing?@"PTZ aktiv":reliable(&track)?@"Verfolgt":track.locked?@"Verdeckt":@"Sucht";
     NSString *empty=feed?@"Warte auf Bild …":address.stringValue.length?@"Zum Verbinden auswählen":@"Kamera einrichten";
     if(screen.primary&&!feed)empty=address.stringValue.length?@"Mit „Verbinden“ starten":@"Adresse eingeben oder Einstellungen öffnen";
@@ -289,26 +292,23 @@ static void installWindowControls(NSWindow *window){
 }
 - (void)openOBS:(id)sender{
     if(!obsPanel){
-        obsPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,442,382) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+        obsPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,442,302) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
         obsPanel.title=[NSString stringWithFormat:@"CAM %ld · OBS WebSocket 5",(long)number];
         obsPanel.appearance=win.appearance;
         obsPanel.releasedWhenClosed=NO;obsPanel.floatingPanel=YES;
         obsPassword=[NSSecureTextField new];
-        obsSource=[NSTextField textFieldWithString:@""];
         speaker=[NSTextField textFieldWithString:@"Sprecher"];
         reserve=[NSTextField textFieldWithString:@"Reserve"];
-        preset=[NSTextField textFieldWithString:@""];
-        NSArray *names=@[@"WebSocket-Passwort",@"Kameraquelle in OBS",@"Zielszene",@"Reserve ohne Sony",@"Übersicht · Preset 1–256"];
-        NSArray *fields=@[obsPassword,obsSource,speaker,reserve,preset];
-        for(int i=0;i<5;i++){
+        NSArray *names=@[@"WebSocket-Passwort",@"Zielszene",@"Reserve ohne Sony"];
+        NSArray *fields=@[obsPassword,speaker,reserve];
+        for(int i=0;i<3;i++){
             NSTextField *l=label(names[i],13,YES);
-            l.frame=NSMakeRect(18,337-i*40,181,22);
+            l.frame=NSMakeRect(18,257-i*40,181,22);
             [obsPanel.contentView addSubview:l];
-            NSTextField *field=fields[i];field.frame=NSMakeRect(204,336-i*40,220,25);
+            NSTextField *field=fields[i];field.frame=NSMakeRect(204,256-i*40,220,25);
             [obsPanel.contentView addSubview:field];
         }
-        preset.placeholderString=@"Leer = keine Rückfahrt";
-        NSTextField *desc=label(@"Nur für eine eindeutige OBS-Quelle. Studio-Modus einschalten.",12,NO);
+        NSTextField *desc=label(@"Bei Zielverlust nach 3 s langsam auszoomen, auch auf Sendung.",12,NO);
         desc.frame=NSMakeRect(18,135,411,24);[obsPanel.contentView addSubview:desc];
         onAir=[NSButton checkboxWithTitle:@"Live-Automatik für Programmschnitte freigeben" target:self action:@selector(liveMode:)];
         onAir.enabled=NO;onAir.frame=NSMakeRect(18,95,404,28);[obsPanel.contentView addSubview:onAir];
@@ -331,7 +331,7 @@ static void installWindowControls(NSWindow *window){
 }
 - (void)linkOBS:(id)sender{
     [obs close];onAir.enabled=NO;onAir.state=NSControlStateValueOff;
-    stableSince=lastTarget=0;suggested=lostEvent=returnPending=NO;
+    stableSince=lastTarget=0;suggested=lostEvent=NO;
     if([obsConnect.title isEqual:@"Trennen"]){
         obsConnect.title=@"Verbinden";obsStatus.stringValue=@"OBS aus";return;
     }
@@ -341,22 +341,15 @@ static void installWindowControls(NSWindow *window){
     if(!speaker.stringValue.length||!reserve.stringValue.length||[speaker.stringValue isEqual:reserve.stringValue]){
         obsStatus.stringValue=@"Zwei verschiedene Szenen angeben";return;
     }
-    if(preset.stringValue.length && (![preset.stringValue isEqualToString:[NSString stringWithFormat:@"%d",preset.intValue]]||preset.intValue<1||preset.intValue>256||!obsSource.stringValue.length)){
-        obsStatus.stringValue=@"Rückfahrt braucht Quelle und Preset 1–256";return;
-    }
-    obs.source=obsSource.stringValue;
     obs.speaker=speaker.stringValue;obs.reserve=reserve.stringValue;
-    homeNumber=preset.intValue;
-    if(!obs.source.length||homeNumber<1||homeNumber>256)homeNumber=0;
     obsStatus.stringValue=@"Verbinde OBS …";
     obsConnect.title=@"Trennen";
     [obs openWithPassword:obsPassword.stringValue];
 }
 - (void)regieAt:(double)now{
     if(!live||!obs.connected||!latest||now-latest>.25)return;
-    if(homeNumber)[obs poll:now];
     if(reliable(&track)){
-        lastTarget=now;lostEvent=returnPending=NO;
+        lastTarget=now;lostEvent=NO;
         if(drive.pan||drive.tilt||drive.zoom||track.target.partial){stableSince=0;return;}
         if(!stableSince)stableSince=now;
         if(!suggested&&now-stableSince>.8){
@@ -367,23 +360,8 @@ static void installWindowControls(NSWindow *window){
         if(!lastTarget||now-lastTarget<3)return;
         if(!lostEvent){
             lostEvent=YES;suggested=NO;
-            returnPending=armed&&http&&!testing&&!probing&&homeNumber;
             [obs take:obs.reserve live:obs.program];
-            return;
         }
-        if(!returnPending||track.found||busy||!http||![obs offAirAt:now])return;
-        SonyHTTP *client=http;
-        autoPTZ.state=NSControlStateValueOff;
-        [self stop:nil];
-        client.recall=homeNumber;
-        busy=YES;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-            NSString *reply=[client request:(Drive){0} position:NO];
-            dispatch_async(dispatch_get_main_queue(),^{
-                self->busy=NO;
-                self->motorInfo.stringValue=[reply isEqual:@"OK"]?@"Preset angefordert":reply;
-            });
-        });
     }
 }
 - (void)updateFraming{
@@ -462,6 +440,52 @@ static void installWindowControls(NSWindow *window){
     }
     [self enable:autoPTZ];
 }
+- (void)resetSearch:(double)stamp{
+    if(searchStart){
+        [zoomMotor drive:(Drive){0} until:0];
+        motorInfo.stringValue=http?@"Sony CGI aktiv":@"PTZ aktiv";
+    }
+    lastLock=stamp;searchStart=nextZoomRead=0;
+    readingZoom=wideEnd=searchTimeout=NO;
+    camera.zoomQuery=0;camera.wide=false;
+}
+- (void)readWideEndAt:(double)now{
+    if(readingZoom||now<nextZoomRead)return;
+    nextZoomRead=now+.45;
+    if(!http){sonyQueryZoom(&camera);return;}
+    // A read must never hold up a motor stop. Ignore old sessions and old losses.
+    readingZoom=YES;
+    SonyHTTP *client=http;
+    double lock=lastLock;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        int position=[client zoomPosition];
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(self->http!=client||self->lastLock!=lock)return;
+            self->readingZoom=NO;
+            if(position==0){
+                self->wideEnd=YES;
+                [self->zoomMotor drive:(Drive){0} until:0];
+            }
+        });
+    });
+}
+- (Drive)trackingDriveAt:(double)now{
+    if(!armed||testing||probing||!live||!latest||now-latest>.25)return (Drive){0};
+    if(reliable(&track))return drive;
+    if(!lastLock||latest-lastLock<2.5)return (Drive){0};
+    // Check during the last half-second of the hold to avoid starting at wide.
+    if(!http&&camera.wide)wideEnd=YES;
+    if(!wideEnd&&!searchTimeout)[self readWideEndAt:now];
+    if(latest-lastLock<3.)return (Drive){0};
+    if(!searchStart)searchStart=now;
+    if(!wideEnd&&now-searchStart>=60.)searchTimeout=YES;
+    if(wideEnd||searchTimeout){
+        motorInfo.stringValue=wideEnd?@"Weitwinkel · Suche läuft":@"Zoom gestoppt · Zeitlimit";
+        return (Drive){0};
+    }
+    motorInfo.stringValue=@"Rückzoom · Stufe 1";
+    return (Drive){0,0,-1};
+}
 - (void)stop:(id)sender{
     [headMotor drive:(Drive){0} until:0];
     [zoomMotor drive:(Drive){0} until:0];
@@ -471,7 +495,7 @@ static void installWindowControls(NSWindow *window){
     headMotor=nil;
     zoomMotor=nil;testingZoom=NO;
     if(fault)autoPTZ.state=NSControlStateValueOff;
-    returnPending=NO;generation++;http=nil;backend.enabled=YES;
+    [self resetSearch:0];generation++;http=nil;backend.enabled=YES;
     if(armed)sonyClose(&camera);
     if(sender!=nil){
         autoPTZ.state=NSControlStateValueOff;
@@ -503,6 +527,7 @@ static void installWindowControls(NSWindow *window){
     if(busy||!live || (sender!=probe && (!latest||clockNow()-latest>.25)))return;
     if(sender==zoomTest&&backend.selectedSegment!=0)return;
     if(sender!=probe&&sender!=zoomTest&&!reliable(&track))return;
+    if(sender!=probe&&sender!=trial&&sender!=zoomTest)[self resetSearch:track.seen];
     // A diagnostic action must never turn into continuous motion on completion.
     if(sender==probe||sender==trial||sender==zoomTest)autoPTZ.state=NSControlStateValueOff;
     // The preview may already be at full speed. Arm each axis from rest.
@@ -554,6 +579,8 @@ static void installWindowControls(NSWindow *window){
         info.stringValue=@"Bild zu alt";[self updateFraming];
     }
     [self regieAt:now];
+    Drive automatic={0};
+    if(armed&&!testing&&!probing)automatic=[self trackingDriveAt:now];
     if(armed && http){
         if(headMotor.fault||zoomMotor.fault){[self stop:nil];return;}
         if(testing && now>=trialEnd){
@@ -570,7 +597,7 @@ static void installWindowControls(NSWindow *window){
             return;
         }
         if(!testing&&!probing){
-            Drive correction=reliable(&track)?drive:(Drive){0};
+            Drive correction=automatic;
             if(correction.pan)track.composition.panUntil=now+.45;
             [headMotor drive:correction until:latest+.25];
             [zoomMotor drive:correction until:latest+.25];
@@ -624,7 +651,7 @@ static void installWindowControls(NSWindow *window){
             motorInfo.stringValue=ack?@"Test beendet · ACK":moved?@"Stopp · ACK fehlt":@"Stopp · keine Fahrt";
             return;
         }
-        Drive d=drive;
+        Drive d=testing?drive:automatic;
         if(testing){
             d.pan=MAX(-4,MIN(4,d.pan));d.tilt=MAX(-4,MIN(4,d.tilt));
             if(d.pan||d.tilt)d.zoom=0;
@@ -634,7 +661,7 @@ static void installWindowControls(NSWindow *window){
             autoPTZ.state=NSControlStateValueOff;
             [self stop:nil];motorInfo.stringValue=[NSString stringWithFormat:@"VISCA · %d Pakete · %d",camera.rx,camera.err];return;
         }
-        if(camera.missing>=0)motorInfo.stringValue=testing?@"Testfahrt …":@"PTZ aktiv";
+        if(camera.missing>=0&&!searchStart)motorInfo.stringValue=testing?@"Testfahrt …":@"PTZ aktiv";
     }
 }
 - (void)connect:(id)sender{
@@ -745,11 +772,10 @@ static void installWindowControls(NSWindow *window){
         [self stop:nil];screen.found=NO;track=(Track){0};info.stringValue=@"Analyse pausiert";[self updateFraming];
         status.stringValue=n<0?@"Vision nicht verfügbar · keine Fahrbefehle":@"Analysezeit zu hoch · keine Fahrbefehle";return;
     }
-    BOOL expired=track.locked && stamp-track.seen>3.;
-    if(expired && armed && !(http&&homeNumber&&obs.connected&&lastTarget))[self stop:nil];
     track.zoomLimit=(int)zoomMenu.indexOfSelectedItem;
     drive=followFrame(&track,boxes.bytes,n,stamp,(int)profile.selectedSegment,(int)speed.selectedSegment,.08,
                       &hints,placement.selectedSegment==1);
+    if(armed&&!testing&&!probing&&reliable(&track))[self resetSearch:stamp];
     screen.framing=track.composition;
     [self updateFraming];
     screen.found=track.found;screen.locked=reliable(&track);screen.box=track.target;
@@ -758,7 +784,7 @@ static void installWindowControls(NSWindow *window){
     status.stringValue=live?@"RTSP verbunden   /   Lokale Personenerkennung":@"Videodatei   /   Keine Kamerasteuerung";
     analyzed++;
     if(now-lastRate>.45){
-        stats.stringValue=[NSString stringWithFormat:@"%d erkannt   ·   %.1f Analyse-FPS   ·   %.0f ms ab Dekodierung   ·   Sollwerte  P %+d   T %+d   Z %+d",n,analyzed/(now-lastRate),age*1000,drive.pan,drive.tilt,drive.zoom];
+        stats.stringValue=[NSString stringWithFormat:@"%d erkannt   ·   %.1f Analyse-FPS   ·   %.0f ms ab Dekodierung   ·   Sollwerte  P %+d   T %+d   Z %+d",n,analyzed/(now-lastRate),age*1000,drive.pan,drive.tilt,searchStart&&!wideEnd&&!searchTimeout?-1:drive.zoom];
         analyzed=0;lastRate=now;
     }
 }

@@ -30,16 +30,23 @@ static size_t appendChunk(char *ptr,size_t size,size_t n,void *buffer){
 }
 - (NSString *)request:(Drive)d position:(BOOL)position{
     NSString *path=@"command/inquiry.cgi?inq=ptzf";
-    if(self.recall>=1 && self.recall<=256){
-        path=[NSString stringWithFormat:@"command/presetposition.cgi?PresetCall=%d,10",self.recall];
-    }else if(!position){
+    if(!position){
         // A manual test step must remain finite even if the network fails.
         if(d.pan||d.tilt){
             int x=MAX(-48,MIN(48,6*d.pan)),y=MAX(-36,MIN(36,-6*d.tilt));
             path=[NSString stringWithFormat:@"command/ptzf.cgi?RelativePanTilt=%04x,%04x,3",x&65535,y&65535];
         }else return @"Ruhe";
     }
-    return [self sendPath:path position:position timeout:900];
+    NSString *reply=[self sendPath:path position:position timeout:900];
+    int coords[3];
+    if(!position)return reply;
+    if(![self parsePosition:reply into:coords])return [reply containsString:@"="]?@"Position unbekannt":reply;
+    return [NSString stringWithFormat:@"P %d T %d Z %d",coords[0],coords[1],coords[2]];
+}
+- (int)zoomPosition{
+    NSString *reply=[self sendPath:@"command/inquiry.cgi?inq=ptzf" position:YES timeout:300];
+    int coords[3];
+    return [self parsePosition:reply into:coords]&&coords[2]>=0?coords[2]:-1;
 }
 - (NSString *)sendPath:(NSString *)path position:(BOOL)position timeout:(long)timeout{
     struct in_addr address;
@@ -69,11 +76,15 @@ static size_t appendChunk(char *ptr,size_t size,size_t n,void *buffer){
     NSString *answer=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     answer=answer.stringByRemovingPercentEncoding?:answer;
     if(!answer.length)return @"Keine Positionsdaten";
+    return [answer rangeOfString:@"AbsolutePTZF=" options:NSCaseInsensitiveSearch].location==NSNotFound?
+        @"Position unbekannt":answer;
+}
+- (BOOL)parsePosition:(NSString *)answer into:(int *)coords{
+    if(!answer.length)return NO;
     NSRegularExpression *regex=[NSRegularExpression regularExpressionWithPattern:@"AbsolutePTZF=([0-9a-f]{4}),([0-9a-f]{4}),([0-9a-f]{4})," options:NSRegularExpressionCaseInsensitive error:nil];
     NSTextCheckingResult *m=[regex firstMatchInString:answer options:0 range:NSMakeRange(0,answer.length)];
-    if(!m)return @"Position unbekannt";
-    int coords[3];
+    if(!m)return NO;
     for(int i=0;i<3;i++)coords[i]=(int16_t)strtol([answer substringWithRange:[m rangeAtIndex:i+1]].UTF8String,NULL,16);
-    return [NSString stringWithFormat:@"P %d T %d Z %d",coords[0],coords[1],coords[2]];
+    return YES;
 }
 @end
