@@ -44,6 +44,31 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 }
 @end
 
+// Keep the window controls clear of the macOS screen-sharing indicator.
+// The accessory lives in the title bar and uses the system's window buttons.
+static void installWindowControls(NSWindow *window){
+    NSTitlebarAccessoryViewController *accessory=[NSTitlebarAccessoryViewController new];
+    NSView *strip=[[NSView alloc] initWithFrame:NSMakeRect(0,0,66,28)];
+    accessory.view=strip;
+    accessory.layoutAttribute=NSLayoutAttributeLeft;
+    NSWindowButton kinds[]={NSWindowCloseButton,NSWindowMiniaturizeButton,NSWindowZoomButton};
+    SEL actions[]={@selector(performClose:),@selector(performMiniaturize:),@selector(toggleFullScreen:)};
+    NSArray *names=@[@"Schließen",@"Minimieren",@"Vollbild"];
+    for(int i=0;i<3;i++){
+        NSButton *button=[NSWindow standardWindowButton:kinds[i] forStyleMask:window.styleMask];
+        button.target=window;
+        button.action=actions[i];
+        button.toolTip=names[i];
+        button.accessibilityLabel=names[i];
+        button.enabled=YES;
+        [button setFrameOrigin:NSMakePoint(5+20*i,round((NSHeight(strip.bounds)-NSHeight(button.frame))/2))];
+        button.autoresizingMask=NSViewMinYMargin|NSViewMaxYMargin;
+        [strip addSubview:button];
+        [window standardWindowButton:kinds[i]].hidden=YES;
+    }
+    [window addTitlebarAccessoryViewController:accessory];
+}
+
 @interface Controller:NSObject<NSApplicationDelegate,NSWindowDelegate>{
     NSWindow *win;
     Regie *obs;
@@ -81,7 +106,16 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 @end
 @implementation Controller
 - (void)put:(NSView *)v x:(int)x y:(int)y w:(int)w h:(int)h{
-    v.frame=NSMakeRect(x,y,w,h);[win.contentView addSubview:v];
+    v.frame=NSMakeRect(x,y,w,h);
+    if(v==screen)v.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    else if(y>=139){
+        v.autoresizingMask=NSViewMinYMargin;
+        if(v==status||v==address)v.autoresizingMask|=NSViewWidthSizable;
+        else if(x>=386)v.autoresizingMask|=NSViewMinXMargin;
+    }else{
+        v.autoresizingMask=(v==obsStatus)?NSViewMinXMargin:NSViewWidthSizable;
+    }
+    [win.contentView addSubview:v];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n{
     camera.fd=-1;
@@ -89,12 +123,15 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     slot=dispatch_semaphore_create(1);
     analysis=dispatch_queue_create("ptz.vision",DISPATCH_QUEUE_SERIAL);
     win=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1000,655)
-        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
+    win.contentMinSize=NSMakeSize(1000,655);
+    win.collectionBehavior=NSWindowCollectionBehaviorFullScreenPrimary;
     win.title=@"PTZ Track   •   Sony SRG-X400";
     win.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     win.backgroundColor=[NSColor colorWithRed:.075 green:.105 blue:.13 alpha:1];
     win.releasedWhenClosed=NO;win.delegate=self;
+    installWindowControls(win);
     NSTextField *title=label(@"PTZ Track",24,YES);title.textColor=mint();
     [self put:title x:22 y:603 w:160 h:34];
     status=label(@"Verbinde einen RTSP-Stream oder öffne eine Videodatei.",14,YES);
@@ -574,6 +611,12 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
         analyzed=0;lastRate=now;
     }
 }
+- (void)windowWillClose:(NSNotification *)note{
+    if(note.object==win){
+        [self disconnect];
+        [obsPanel close];
+    }
+}
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app{return YES;}
 - (void)applicationWillTerminate:(NSNotification *)note{[self disconnect];}
 @end
@@ -591,6 +634,14 @@ int main(void){
         [edit.submenu addItemWithTitle:@"Kopieren" action:@selector(copy:) keyEquivalent:@"c"];
         [edit.submenu addItemWithTitle:@"Einsetzen" action:@selector(paste:) keyEquivalent:@"v"];
         [edit.submenu addItemWithTitle:@"Alles auswählen" action:@selector(selectAll:) keyEquivalent:@"a"];
+        NSMenuItem *windows=[menu addItemWithTitle:@"Fenster" action:nil keyEquivalent:@""];
+        windows.submenu=[[NSMenu alloc] initWithTitle:@"Fenster"];
+        [windows.submenu addItemWithTitle:@"Schließen" action:@selector(performClose:) keyEquivalent:@"w"];
+        [windows.submenu addItemWithTitle:@"Minimieren" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+        [windows.submenu addItemWithTitle:@"Zoomen" action:@selector(performZoom:) keyEquivalent:@""];
+        NSMenuItem *fullscreen=[windows.submenu addItemWithTitle:@"Vollbild" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+        fullscreen.keyEquivalentModifierMask=NSEventModifierFlagControl|NSEventModifierFlagCommand;
+        app.windowsMenu=windows.submenu;
         app.mainMenu=menu;
         Controller *delegate=[Controller new];app.delegate=delegate;[app run];
     }

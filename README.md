@@ -24,6 +24,10 @@ Alternativ nach dem Klonen im Finder „Start.command“ doppelklicken. Der Star
 5. **Esc**, **Stopp** oder **PTZ anhalten** schalten die Automatik aus. Zum Fortsetzen „PTZ automatisch“ wieder anhaken oder bei grünem Rahmen manuell freigeben. Bereits gesendete Schwenk- und Neigeschritte laufen bis zur Zielposition. Der Zoom erhält einen separaten Stoppbefehl. Nach einem reinen Bildausfall startet die eingeschaltete Automatik mit einer frischen Zielbestätigung erneut. Bei einem Steuerfehler, Protokollwechsel, Preset-Abruf, **Position**, **Testschritt** oder **Zoom testen** bleibt die Automatik aus. Für diese Tests vorher den Haken entfernen. Videodateien lösen keine Fahrten aus.
 6. Nur vertrauenswürdige lokale Netze verwenden. Die Kamera-Protokolle sind hier unverschlüsselt. Zugangsdaten bleiben im laufenden Prozess. Die letzte RTSP-Adresse ohne Benutzerinfo und Query wird lokal in den Mac-Einstellungen gespeichert. Deshalb nie geheime Tokens in den Pfad schreiben. Nach der Probe die App beenden. Keine echten Adressen, Passwörter oder Aufnahmen einchecken.
 
+## Fenster auf dem Mac
+
+Rot oder ⌘W schließt das Hauptfenster und beendet die Kamera- und OBS-Verbindung. Gelb oder ⌘M minimiert das Fenster. Die Nachführung läuft dabei weiter. Grün oder Ctrl-⌘-F wechselt in den Vollbildmodus und zurück. Die Vorschau passt sich der Fenstergröße an. Über das Menü „Fenster“ lässt sich ein minimiertes Fenster zurückholen.
+
 ## Zoomtempo
 
 Unter dem Bildausschnitt wählst du die maximale Zoomgeschwindigkeit. „Zoom · wie Bewegung“ koppelt sie an Ruhig (2), Normal (4) oder Sport (6). Stufe 1 bis 7 setzt eine eigene Obergrenze, ohne Schwenken und Neigen zu verändern. Die Wahl bleibt auf dem Mac gespeichert. Für ruhige Nahaufnahmen mit Stufe 2 beginnen.
