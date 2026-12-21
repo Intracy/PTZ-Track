@@ -4,4 +4,5 @@
 @property int recall;
 @property(copy) NSString *ip,*user,*password;
 - (NSString *)request:(Drive)drive position:(BOOL)position;
+- (NSString *)moveZoom:(int)speed;
 @end

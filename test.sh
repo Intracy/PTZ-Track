@@ -5,6 +5,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 mkdir -p .build
 clang -std=c11 -Wall -Wextra -Werror -ISources Tests/Rules.c Sources/Tracking.c -o .build/rules
 .build/rules
+clang -std=c11 -Wall -Wextra -Werror -ISources Tests/Zoom.c Sources/Tracking.c -o .build/zoom
+.build/zoom
 clang -fobjc-arc -Wall -ISources -framework Foundation Tests/Regie.m Sources/Regie.m -o .build/obs-test
 .build/obs-test
 bash build.sh auto-test

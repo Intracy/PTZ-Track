@@ -19,7 +19,7 @@ static int panTilt(Sony *s,Drive d){
     return packet(s,b,sizeof b);
 }
 static int zoom(Sony *s,int value){
-    uint8_t b[]={0x81,1,4,7,value>0?0x21:value<0?0x31:0,0xff};
+    uint8_t b[]={0x81,1,4,7,value>0?0x20+value:value<0?0x30-value:0,0xff};
     return packet(s,b,sizeof b);
 }
 void sonyClose(Sony *s){

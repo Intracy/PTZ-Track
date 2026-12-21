@@ -1,6 +1,6 @@
 # PTZ Track für macOS
 
-Lokales Personentracking für die Sony SRG-X400. Die Mac-App verwendet FFmpeg für RTSP (TCP/UDP), Apple Vision für die Erkennung und Sony CGI für begrenzte Schwenk-, Neige- und Zoomschritte. Kein Cloud-Dienst, keine Videoaufzeichnung.
+Lokales Personentracking für die Sony SRG-X400. Die Mac-App verwendet FFmpeg für RTSP (TCP/UDP), Apple Vision für die Erkennung und Sony CGI für Schwenk- und Neigeschritte sowie kontinuierliche Zoomfahrten. Kein Cloud-Dienst, keine Videoaufzeichnung.
 
 ## Start
 
@@ -21,8 +21,18 @@ Alternativ nach dem Klonen im Finder „Start.command“ doppelklicken. Der Star
 2. TCP oder UDP wählen und **Verbinden** drücken. Sony CGI benötigt Benutzer und Passwort der Kamera. Bei ungeschütztem RTSP kannst du diese auch nach dem Verbinden eingeben. Die Eingabe mit Return abschließen. Während du die Anmeldedaten bearbeitest, wartet die Automatik.
 3. Orange markiert den Kandidaten. Grün bedeutet mindestens drei eindeutige Treffer über mindestens 250 ms, mit höchstens 150 ms Abstand. Die automatische Freigabe greift beim nächsten Steuertakt (50 ms). Im gewünschten Ausschnitt bleibt die Kamera ruhig. Bei Verdeckung oder uneindeutiger Zuordnung pausieren die Korrekturen bis zur erneuten Bestätigung. Nach drei Sekunden ohne Zuordnung beginnt eine neue Suche. Die Verfolgung ist geometrisch, ohne Gesichtserkennung. Bei Kreuzungen, Verdeckungen und harten Bildschnitten sind Zielwechsel möglich.
 4. Über 1–4 zwischen Weit, Zwei-Drittel, Halb und Nah wechseln. Die ersten beiden messen die Körperhöhe (45 % bzw. 66,7 %), die anderen die Oberkörperhöhe (70 % bzw. 86 %). Bei fehlendem Ganzkörpertreffer verwendet die App im Standardmodus den Oberkörper und sperrt dann den Zoom. „Ruhig“, „Normal“ und „Sport“ ändern Totzone und Reaktion.
-5. **Esc**, **Stopp** oder **PTZ anhalten** schalten die Automatik aus. Zum Fortsetzen „PTZ automatisch“ wieder anhaken oder bei grünem Rahmen manuell freigeben. Ein bereits gesendeter CGI-Schritt läuft bis zur Zielposition. Nach einem reinen Bildausfall startet die eingeschaltete Automatik mit einer frischen Zielbestätigung erneut. Bei einem Steuerfehler, Protokollwechsel, Preset-Abruf, **Position abfragen** oder **Ein Testschritt** bleibt die Automatik aus. Für diese Tests vorher den Haken entfernen. Videodateien lösen keine Fahrten aus.
+5. **Esc**, **Stopp** oder **PTZ anhalten** schalten die Automatik aus. Zum Fortsetzen „PTZ automatisch“ wieder anhaken oder bei grünem Rahmen manuell freigeben. Bereits gesendete Schwenk- und Neigeschritte laufen bis zur Zielposition. Der Zoom erhält einen separaten Stoppbefehl. Nach einem reinen Bildausfall startet die eingeschaltete Automatik mit einer frischen Zielbestätigung erneut. Bei einem Steuerfehler, Protokollwechsel, Preset-Abruf, **Position**, **Testschritt** oder **Zoom testen** bleibt die Automatik aus. Für diese Tests vorher den Haken entfernen. Videodateien lösen keine Fahrten aus.
 6. Nur vertrauenswürdige lokale Netze verwenden. Die Kamera-Protokolle sind hier unverschlüsselt. Zugangsdaten bleiben im laufenden Prozess. Die letzte RTSP-Adresse ohne Benutzerinfo und Query wird lokal in den Mac-Einstellungen gespeichert. Deshalb nie geheime Tokens in den Pfad schreiben. Nach der Probe die App beenden. Keine echten Adressen, Passwörter oder Aufnahmen einchecken.
+
+## Zoomtempo
+
+Unter dem Bildausschnitt wählst du die maximale Zoomgeschwindigkeit. „Zoom · wie Bewegung“ koppelt sie an Ruhig (2), Normal (4) oder Sport (6). Stufe 1 bis 7 setzt eine eigene Obergrenze, ohne Schwenken und Neigen zu verändern. Die Wahl bleibt auf dem Mac gespeichert. Für ruhige Nahaufnahmen mit Stufe 2 beginnen.
+
+Die Fahrt beginnt auf Stufe 1 und beschleunigt abhängig vom Abstand zur Zielgröße. Vor Erreichen des Ausschnitts bremst sie ab. Das Bild muss für den Start stärker vom Ziel abweichen als für das Ende der Fahrt. Das verhindert unnötige Korrekturen bei kleinen Schwankungen der erkannten Körpergröße. Bei „Nah“ gilt die Oberkörperhöhe, die App erkennt keine Identitäten.
+
+- **Zoom testen · 1,2 s** startet mit Sony CGI eine kurze Telefahrt ohne Personenbezug. Die Rampe erreicht in dieser Zeit höchstens Stufe 4. Die Kamera verbleibt im neuen Bildausschnitt. **Position** fragt die Achswerte ab.
+- Die App sendet einen kontinuierlichen Zoomauftrag nur bei einer Änderung der Geschwindigkeit oder Richtung. Ein eigener Timer sendet bei abgelaufener Bildfreigabe, Testende oder beim normalen Beenden einen Stopp. Auch während eines Schwenks kann die Optik weiterfahren.
+- **Bei einem Netzwerkausfall oder Absturz kann die Kamera bis zur Zoomgrenze weiterfahren.** Bei „Zoom-Stopp unbestätigt!“ die Kamera über einen unabhängigen Controller stoppen. Im Livebetrieb vorher die Steuerung proben.
 
 ## OBS Studio
 
@@ -35,7 +45,7 @@ In OBS Studio den lokalen WebSocket-Server (Version 5, Port 4455) und den Studio
 
 ### Grenzen und Betriebsarten
 
-- Sony CGI ist die bevorzugte Steuerung. Der Test mit der SRG-X400 bestätigte RTSP (H.265 1080p50), Personenerkennung und einen einzelnen Neigeschritt mit Positionsrückmeldung. Dauerbetrieb, Schwenk und optischer Zoom benötigen einen Probelauf am konkreten Aufbau. Die Nachführung ist nicht für unbeaufsichtigten Betrieb freigegeben.
+- Sony CGI ist die bevorzugte Steuerung. Der Test mit der SRG-X400 bestätigte RTSP (H.265 1080p50), Personenerkennung sowie Schwenk, Neigung und eine kurze kontinuierliche Zoomfahrt mit Positionsrückmeldung. Das Einregeln auf eine laufende Person über längere Zeit am konkreten Aufbau prüfen. Die Nachführung ist nicht für unbeaufsichtigten Betrieb freigegeben.
 - VISCA over IP (UDP 52381) ist experimentell. Vor einer Fahrt muss die Kamera auf eine Positionsabfrage antworten. Beim bisherigen Test blieb die Antwort aus. Bei UDP-Ausfall kann ein Stopp verloren gehen. Eine unabhängige Möglichkeit zum Anhalten bereithalten.
 - Bildalter bezieht sich auf den lokalen Weg ab Dekodierung. Die gesamte Verzögerung von der Kamera zum Motor ist nicht automatisch gemessen. Die Vorhersage verwendet zunächst 80 ms. Bei ausbleibender Analyse (250 ms) wird die Steuerung gesperrt. Es gibt keine automatische Suchfahrt bei unbekanntem Programmstatus.
 - Die ältere [Regiesimulation](Simulator/START.md) ist eine getrennte Testumgebung für zwei virtuelle Kameras, Companion und Mobilbedienung. Sie kann keine echten Fahrten oder OBS-Schnitte auslösen.

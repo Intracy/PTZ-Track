@@ -4,11 +4,16 @@ typedef struct { double x,y,w,h,score; bool partial; } Box; // normalized center
 typedef struct { int pan,tilt,zoom; } Drive; // positive means right, down, tele
 typedef struct {
     Box target;
-    double seen, first, vx, vy, zoomSince, moved;
+    double seen, first, vx, vy, zoomSince, moved, heightRate, zoomChanged;
     bool active, locked, found;
-    int zoomIntent, hits;
+    int zoomIntent, hits, zoomLimit;
     Drive last;
 } Track;
+
+// 0 follows the motion profile. A manual setting overrides zoom alone.
+static inline int zoomCeiling(int setting,int speed){
+    return setting>=1&&setting<=7?setting:(speed==0?2:speed==1?4:6);
+}
 
 // Keep the identity through short occlusions, but require fresh evidence for motion.
 static inline bool reliable(const Track *t){

@@ -3,6 +3,7 @@
 #import "Detect.h"
 #import "VISCA.h"
 #import "SonyHTTP.h"
+#import "ZoomMotor.h"
 #import "Regie.h"
 #include <libavutil/error.h>
 
@@ -55,6 +56,10 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     Monitor *screen;
     NSTextField *address,*user,*password,*status,*stats,*info,*motorInfo;
     NSSegmentedControl *profile,*speed,*transport;
+    NSPopUpButton *zoomMenu;
+    NSButton *zoomTest;
+    ZoomMotor *zoomMotor;
+    BOOL testingZoom;
     NSButton *start,*motors,*trial,*probe,*autoPTZ;
     Feed *feed;
     NSString *host;
@@ -123,20 +128,30 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     [self put:label(@"BILDAUSSCHNITT",11,NO) x:772 y:523 w:206 h:19];
     profile=[NSSegmentedControl segmentedControlWithLabels:@[@"Weit",@"⅔",@"Halb",@"Nah"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
     profile.selectedSegment=1;[self put:profile x:770 y:487 w:212 h:32];
-    [self put:label(@"BEWEGUNG",11,NO) x:772 y:445 w:206 h:19];
+    zoomMenu=[[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [zoomMenu addItemsWithTitles:@[@"Zoom · wie Bewegung",@"Zoom 1 · sehr langsam",@"Zoom 2 · langsam",@"Zoom 3",@"Zoom 4 · mittel",@"Zoom 5",@"Zoom 6 · schnell",@"Zoom 7 · sehr schnell"]];
+    zoomMenu.toolTip=@"Maximales Zoomtempo. Ruhig, Normal und Sport verwenden Stufe 2, 4 und 6.";
+    NSInteger saved=[NSUserDefaults.standardUserDefaults integerForKey:@"zoomSpeedLimit"];
+    [zoomMenu selectItemAtIndex:saved>=0&&saved<=7?saved:0];
+    zoomMenu.target=self;zoomMenu.action=@selector(change:);
+    [self put:zoomMenu x:770 y:450 w:212 h:32];
     speed=[NSSegmentedControl segmentedControlWithLabels:@[@"Ruhig",@"Normal",@"Sport"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
     speed.selectedSegment=1;[self put:speed x:770 y:410 w:212 h:32];
     [self put:label(@"ZIELPERSON",11,NO) x:772 y:386 w:204 h:19];
     info=label(@"Suche inaktiv",15,YES);[self put:info x:772 y:360 w:206 h:28];
     backend=[NSSegmentedControl segmentedControlWithLabels:@[@"Sony CGI",@"VISCA"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(protocolChanged:)];
     backend.selectedSegment=0;[self put:backend x:770 y:330 w:212 h:32];
-    probe=[NSButton buttonWithTitle:@"Position abfragen" target:self action:@selector(enable:)];
+    probe=[NSButton buttonWithTitle:@"Position" target:self action:@selector(enable:)];
+    probe.toolTip=@"Position abfragen";
     probe.enabled=NO;
-    [self put:probe x:769 y:299 w:213 h:33];
+    [self put:probe x:769 y:299 w:103 h:33];
     motors=[NSButton buttonWithTitle:@"PTZ freigeben" target:self action:@selector(enable:)];
     motors.enabled=NO;[self put:motors x:769 y:269 w:213 h:33];
-    trial=[NSButton buttonWithTitle:@"Ein Testschritt" target:self action:@selector(enable:)];
-    trial.enabled=NO;[self put:trial x:769 y:235 w:213 h:33];
+    trial=[NSButton buttonWithTitle:@"Testschritt" target:self action:@selector(enable:)];
+    trial.enabled=NO;[self put:trial x:872 y:299 w:110 h:33];
+    zoomTest=[NSButton buttonWithTitle:@"Zoom testen · 1,2 s" target:self action:@selector(enable:)];
+    zoomTest.toolTip=@"Fährt mit Sony CGI kurz in Richtung Tele, auch ohne Person. Stoppt automatisch.";
+    zoomTest.enabled=NO;[self put:zoomTest x:769 y:235 w:213 h:33];
     autoPTZ=[NSButton checkboxWithTitle:@"PTZ automatisch" target:self action:@selector(toggleAuto:)];
     autoPTZ.state=NSControlStateValueOn;
     autoPTZ.toolTip=@"Bei bestätigtem Ziel automatisch nachführen. Esc schaltet die Automatik aus.";
@@ -257,6 +272,12 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     }
 }
 - (void)change:(id)sender{
+    if(sender==zoomMenu){
+        [NSUserDefaults.standardUserDefaults setInteger:zoomMenu.indexOfSelectedItem forKey:@"zoomSpeedLimit"];
+        return;
+    }
+    if(sender==speed)return;
+    [zoomMotor drive:0 until:0];
     revision++;drive=(Drive){0};
     if(sender==profile && track.active){
         // Keep the horizontal target when switching between whole and upper body.
@@ -301,6 +322,10 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     [self enable:autoPTZ];
 }
 - (void)stop:(id)sender{
+    [zoomMotor shutdown];
+    NSString *fault=zoomMotor.fault;
+    zoomMotor=nil;testingZoom=NO;
+    if(fault)autoPTZ.state=NSControlStateValueOff;
     returnPending=NO;generation++;http=nil;backend.enabled=YES;
     if(armed)sonyClose(&camera);
     if(sender!=nil){
@@ -311,6 +336,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     armed=NO;testing=NO;probing=NO;drive=(Drive){0};track.last=drive;track.zoomIntent=0;
     user.enabled=password.enabled=YES;
     motors.title=@"PTZ freigeben";motorInfo.stringValue=autoPTZ.state?@"Auto · Warte auf Ziel":@"Nur Bildanalyse";
+    if(fault)motorInfo.stringValue=fault;
 }
 - (void)disconnect{
     [obs close];obsStatus.stringValue=@"OBS aus";
@@ -319,7 +345,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     [self stop:nil];feed.cancelled=YES;feed=nil;live=NO;
     autoPTZ.enabled=YES;
     if(autoPTZ.state)motorInfo.stringValue=@"Auto · Warte auf Livebild";
-    latest=0;track=(Track){0};motors.enabled=trial.enabled=probe.enabled=NO;start.title=@"Verbinden";
+    latest=0;track=(Track){0};motors.enabled=trial.enabled=probe.enabled=zoomTest.enabled=NO;start.title=@"Verbinden";
     screen.photo=nil;screen.found=NO;screen.needsDisplay=YES;
     password.stringValue=@"";obsPassword.stringValue=@"";
     address.enabled=user.enabled=password.enabled=transport.enabled=YES;
@@ -327,16 +353,25 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 }
 - (void)enable:(id)sender{
     if(armed){[self stop:sender];return;}
-    if(busy||!live || (sender!=probe && (!reliable(&track)||clockNow()-latest>.25)))return;
+    if(busy||!live || (sender!=probe && (!latest||clockNow()-latest>.25)))return;
+    if(sender==zoomTest&&backend.selectedSegment!=0)return;
+    if(sender!=probe&&sender!=zoomTest&&!reliable(&track))return;
     // A diagnostic action must never turn into continuous motion on completion.
-    if(sender==probe||sender==trial)autoPTZ.state=NSControlStateValueOff;
+    if(sender==probe||sender==trial||sender==zoomTest)autoPTZ.state=NSControlStateValueOff;
+    // Preview may already be at full speed. Always start the real lens at 1.
+    if(sender!=trial){
+        track.last.zoom=drive.zoom=0;
+        track.zoomIntent=0;
+    }
     if(backend.selectedSegment==0){
         if(!user.stringValue.length || !password.stringValue.length){
             motorInfo.stringValue=@"Zugangsdaten fehlen";return;
         }
         http=[SonyHTTP new];http.ip=host;http.user=user.stringValue;http.password=password.stringValue;
         generation++;nextStep=0;
-        probing=sender==probe;testing=sender==trial;trialEnd=clockNow()+1;
+        testingZoom=sender==zoomTest;
+        probing=sender==probe;testing=sender==trial||testingZoom;trialEnd=clockNow()+(testingZoom?1.2:1);
+        if(!probing)zoomMotor=[[ZoomMotor alloc] initWithCamera:http];
         armed=YES;motors.title=@"PTZ anhalten";backend.enabled=NO;
         user.enabled=password.enabled=NO;
         motorInfo.stringValue=probing?@"Frage Position ab …":@"Sony CGI aktiv";
@@ -349,7 +384,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     armed=YES;motors.title=@"PTZ anhalten";motorInfo.stringValue=@"Prüfe VISCA …";
 }
 - (void)tick:(id)sender{
-    trial.title=backend.selectedSegment==0?@"Ein Testschritt":@"Testfahrt · 1 Sekunde";
+    trial.title=backend.selectedSegment==0?@"Testschritt":@"Test · 1 s";
     if(!feed)return;
     double now=clockNow();
     BOOL stale=now-latest>.25;
@@ -358,6 +393,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     if(!armed)motors.title=autoPTZ.state?@"Automatik wartet":@"PTZ freigeben";
     autoPTZ.enabled=live&&!testing&&!probing;
     trial.enabled=live&&reliable(&track)&&!stale&&!armed;probe.enabled=live&&!armed;
+    zoomTest.enabled=live&&latest&&!stale&&!armed&&!busy&&backend.selectedSegment==0;
     if(stale&&latest){
         stableSince=0;
         if(obs.program){obs.program=NO;onAir.state=NSControlStateValueOff;obsStatus.stringValue=@"Bild zu alt · Live aus";}
@@ -367,10 +403,33 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     }
     [self regieAt:now];
     if(armed && http){
-        if(testing && now>=trialEnd){[self stop:nil];motorInfo.stringValue=@"Test beendet";return;}
+        if(zoomMotor.fault){[self stop:nil];return;}
+        if(testing && now>=trialEnd){
+            ZoomMotor *motor=zoomMotor;
+            [self stop:nil];
+            if(!motor.fault)motorInfo.stringValue=@"Test beendet";
+            return;
+        }
+        if(testingZoom){
+            int limit=zoomCeiling((int)zoomMenu.indexOfSelectedItem,(int)speed.selectedSegment);
+            int level=MIN(limit,1+(int)(MIN(1.2-(trialEnd-now),trialEnd-now)/.18));
+            [zoomMotor drive:level until:MIN(trialEnd,latest+.25)];
+            motorInfo.stringValue=[NSString stringWithFormat:@"Zoomtest · Stufe %d",level];
+            return;
+        }
+        if(!testing&&!probing){
+            [zoomMotor drive:drive.zoom until:latest+.25];
+        }
         if(busy||now<nextStep)return;
         Drive d=drive;
-        if(!probing&&!(d.pan||d.tilt||d.zoom))return;
+        if(!probing&&!d.pan&&!d.tilt){
+            if(testing&&d.zoom){
+                [zoomMotor drive:d.zoom>0?1:-1 until:now+.18];
+                trialEnd=now+.18;nextStep=trialEnd;
+            }
+            return;
+        }
+        d.zoom=0;
         if(testing){
             d.pan=MAX(-4,MIN(4,d.pan));d.tilt=MAX(-4,MIN(4,d.tilt));
         }
@@ -503,6 +562,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     }
     BOOL expired=track.locked && stamp-track.seen>3.;
     if(expired && armed && !(http&&homeNumber&&obs.connected&&lastTarget))[self stop:nil];
+    track.zoomLimit=(int)zoomMenu.indexOfSelectedItem;
     drive=follow(&track,boxes.bytes,n,stamp,(int)profile.selectedSegment,(int)speed.selectedSegment,.08);
     screen.found=track.found;screen.locked=reliable(&track);screen.box=track.target;
     info.stringValue=track.found?[NSString stringWithFormat:@"%@ · %.0f %%",screen.locked?(track.target.partial?@"Oberkörper":@"Verfolgt"):@"Erfasse",track.target.h*100]:

@@ -7,12 +7,49 @@
 static int requests;
 static Drive sent;
 static NSString *result;
+static NSMutableArray<NSNumber *> *lens;
+static BOOL failStart;
+static int failStops;
 @implementation SonyHTTP
+- (NSString *)moveZoom:(int)speed{
+    @synchronized(lens){
+        [lens addObject:@(speed)];
+        if(speed&&failStart)return @"Timeout";
+        if(!speed&&failStops>0){failStops--;return @"Timeout";}
+        return @"OK";
+    }
+}
 - (NSString *)request:(Drive)d position:(BOOL)query{
     requests++;sent=d;
     return result;
 }
 @end
+
+static void checkMotor(void){
+    lens=[NSMutableArray new];
+    SonyHTTP *client=[SonyHTTP new];
+    ZoomMotor *motor=[[ZoomMotor alloc] initWithCamera:client];
+    for(int i=0;i<6;i++){
+        [motor drive:1 until:clockNow()+.25];
+        [NSThread sleepForTimeInterval:.04];
+    }
+    [motor drive:2 until:clockNow()+.12];
+    [NSThread sleepForTimeInterval:.27];
+    @synchronized(lens){assert(([lens isEqual:@[@1,@2,@0]]));}
+    [motor drive:-1 until:clockNow()+.25];
+    [NSThread sleepForTimeInterval:.08];
+    [motor shutdown];
+    assert(([lens isEqual:@[@1,@2,@0,@(-1),@0]]));
+    [lens removeAllObjects];
+    failStart=YES;failStops=1;
+    motor=[[ZoomMotor alloc] initWithCamera:client];
+    [motor drive:1 until:clockNow()+.25];
+    [NSThread sleepForTimeInterval:.08];
+    [motor shutdown];
+    assert(motor.fault && ([lens isEqual:@[@1,@0,@0]]));
+    failStart=NO;
+    puts("PASS: CGI sends only speed changes, independent timeout, shutdown, lost reply and stop retry");
+}
 
 @interface Field:NSObject
 @property NSInteger state,selectedSegment;
@@ -82,6 +119,6 @@ static NSString *result;
 }
 @end
 int main(void){
-    @autoreleasepool {[[Controller new] runTests];}
+    @autoreleasepool {checkMotor();[[Controller new] runTests];}
     return 0;
 }

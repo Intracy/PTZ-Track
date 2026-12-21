@@ -9,22 +9,29 @@ static size_t appendChunk(char *ptr,size_t size,size_t n,void *buffer){
     return size*n;
 }
 @implementation SonyHTTP
+- (NSString *)moveZoom:(int)speed{
+    if(speed < -7 || speed > 7)return @"Zoomtempo ungültig";
+    NSString *path=speed==0?@"command/ptzf.cgi?Move=stop,zoom":
+        [NSString stringWithFormat:@"command/ptzf.cgi?Move=%@,%d",speed>0?@"tele":@"wide",abs(speed)];
+    return [self sendPath:path position:NO timeout:300];
+}
 - (NSString *)request:(Drive)d position:(BOOL)position{
-    struct in_addr address;
-    if(inet_pton(AF_INET,self.ip.UTF8String,&address)!=1)return @"IPv4 erforderlich";
-    NSString *base=[NSString stringWithFormat:@"http://%@/",self.ip];
     NSString *path=@"command/inquiry.cgi?inq=ptzf";
     if(self.recall>=1 && self.recall<=256){
         path=[NSString stringWithFormat:@"command/presetposition.cgi?PresetCall=%d,10",self.recall];
     }else if(!position){
-        // Finite steps stop mechanically at the target, even on a lost HTTP reply.
+        // Zoom is dispatched separately, including during a pan or tilt.
         if(d.pan||d.tilt){
             int x=MAX(-48,MIN(48,6*d.pan)),y=MAX(-36,MIN(36,-6*d.tilt));
             path=[NSString stringWithFormat:@"command/ptzf.cgi?RelativePanTilt=%04x,%04x,10",x&65535,y&65535];
-        }else if(d.zoom){
-            path=[NSString stringWithFormat:@"command/ptzf.cgi?RelativeZoom=%08x",(unsigned)(d.zoom*128)];
         }else return @"Ruhe";
     }
+    return [self sendPath:path position:position timeout:900];
+}
+- (NSString *)sendPath:(NSString *)path position:(BOOL)position timeout:(long)timeout{
+    struct in_addr address;
+    if(inet_pton(AF_INET,self.ip.UTF8String,&address)!=1)return @"IPv4 erforderlich";
+    NSString *base=[NSString stringWithFormat:@"http://%@/",self.ip];
     CURL *curl=curl_easy_init();
     if(!curl)return @"HTTP nicht verfügbar";
     NSMutableData *data=[NSMutableData data];
@@ -35,7 +42,7 @@ static size_t appendChunk(char *ptr,size_t size,size_t n,void *buffer){
     curl_easy_setopt(curl,CURLOPT_HTTPAUTH,(long)CURLAUTH_DIGEST);
     curl_easy_setopt(curl,CURLOPT_USERNAME,self.user.UTF8String);
     curl_easy_setopt(curl,CURLOPT_PASSWORD,self.password.UTF8String);
-    curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,900L);
+    curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,timeout);
     curl_easy_setopt(curl,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,appendChunk);
     curl_easy_setopt(curl,CURLOPT_WRITEDATA,(__bridge void *)data);
