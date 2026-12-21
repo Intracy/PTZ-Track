@@ -19,6 +19,7 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
 @interface Monitor:NSView
 @property(strong) NSImage *photo;
 @property Box box;
+@property Composition framing;
 @property BOOL found,locked;
 @end
 @implementation Monitor
@@ -35,6 +36,18 @@ static NSTextField *label(NSString *text,int size,BOOL bold){
     CGFloat w=a.width*scale,h=a.height*scale;
     NSRect rect=NSMakeRect((self.bounds.size.width-w)/2,(self.bounds.size.height-h)/2,w,h);
     [_photo drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+    if(_found&&_locked){
+        CGFloat x=rect.origin.x+w*_framing.anchor;
+        NSBezierPath *guide=[NSBezierPath bezierPath];
+        CGFloat dash[]={5,6};
+        [guide setLineDash:dash count:2 phase:0];
+        [guide moveToPoint:NSMakePoint(x,NSMinY(rect))];
+        [guide lineToPoint:NSMakePoint(x,NSMaxY(rect))];
+        [[NSColor.whiteColor colorWithAlphaComponent:.62] setStroke];[guide stroke];
+        [mint() setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(rect.origin.x+w*_framing.aimX-3,
+             rect.origin.y+h*_framing.aimY-3,6,6)] fill];
+    }
     if(_found){
         [(_locked?mint():NSColor.systemOrangeColor) setStroke];
         NSBezierPath *path=[NSBezierPath bezierPathWithRect:NSMakeRect(rect.origin.x+(_box.x-_box.w/2)*w,
@@ -80,7 +93,8 @@ static void installWindowControls(NSWindow *window){
     int homeNumber;
     Monitor *screen;
     NSTextField *address,*user,*password,*status,*stats,*info,*motorInfo;
-    NSSegmentedControl *profile,*speed,*transport;
+    NSSegmentedControl *profile,*speed,*transport,*placement;
+    NSTextField *framingInfo;
     NSPopUpButton *zoomMenu;
     NSButton *zoomTest;
     ZoomMotor *zoomMotor;
@@ -198,8 +212,15 @@ static void installWindowControls(NSWindow *window){
     stop.keyEquivalent=@"\033";stop.hasDestructiveAction=YES;
     [self put:stop x:769 y:142 w:213 h:36];
     stats=label(@"Analyse aus   /   Keine Fahrbefehle",14,YES);[self put:stats x:24 y:94 w:565 h:24];
-    [self put:label(@"Orange = Kandidat, Grün = bestätigt. Mit „PTZ automatisch“ folgt die Kamera ab Grün. Sony CGI benötigt Benutzer und Passwort.",13,NO) x:24 y:58 w:950 h:22];
-    [self put:label(@"1–4   Bildausschnitt       Esc   Motoren stoppen       Passwörter werden nur für diese Sitzung verwendet.",12,NO) x:24 y:27 w:948 h:20];
+    NSTextField *heading=label(@"POSITION",11,YES);
+    [self put:heading x:24 y:57 w:77 h:20];heading.autoresizingMask=NSViewNotSizable;
+    placement=[NSSegmentedControl segmentedControlWithLabels:@[@"Mitte",@"Drittel"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(change:)];
+    placement.selectedSegment=[NSUserDefaults.standardUserDefaults boolForKey:@"automaticThirds"]?1:0;
+    placement.toolTip=@"Drittel lässt Platz in Laufrichtung, im Stand in Blickrichtung.";
+    [self put:placement x:104 y:52 w:185 h:32];placement.autoresizingMask=NSViewNotSizable;
+    framingInfo=label(@"",13,NO);[self put:framingInfo x:305 y:56 w:670 h:22];
+    [self updateFraming];
+    [self put:label(@"1–4   Bildausschnitt       Esc   Motoren stoppen       Orange = Kandidat       Grün = bestätigt       Gestrichelte Linie = Zielposition",12,NO) x:24 y:22 w:948 h:20];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e){
         if(e.keyCode==53){[self stop:e];return nil;}
         if(self->win.isKeyWindow && ![self->win.firstResponder isKindOfClass:NSTextView.class] && !(e.modifierFlags&NSEventModifierFlagCommand)){
@@ -308,7 +329,29 @@ static void installWindowControls(NSWindow *window){
         });
     }
 }
+- (void)updateFraming{
+    Composition c=track.composition;
+    if(!reliable(&track)){
+        framingInfo.stringValue=placement.selectedSegment?@"Platz in Lauf- oder Blickrichtung":@"Person in der Bildmitte halten";
+        return;
+    }
+    NSString *subject=upperMode&&c.hasFace?@"Gesicht":upperMode||track.target.partial?@"Oberkörper":@"Person";
+    NSString *mode=@"Mitte";
+    if(placement.selectedSegment){
+        if(!c.direction)mode=@"Mitte · Richtung noch offen";
+        else mode=[NSString stringWithFormat:@"%@ · %@ nach %@",
+            c.direction>0?@"Linkes Drittel":@"Rechtes Drittel",
+            track.seen<c.walkingUntil?@"Bewegung":@"Kopf",
+            c.direction>0?@"rechts":@"links"];
+    }
+    framingInfo.stringValue=[NSString stringWithFormat:@"%@ · %@ · Ziel %.0f %%",subject,mode,100*c.anchor];
+}
 - (void)change:(id)sender{
+    if(sender==placement){
+        [NSUserDefaults.standardUserDefaults setBool:placement.selectedSegment==1 forKey:@"automaticThirds"];
+        [self updateFraming];
+        return;
+    }
     if(sender==zoomMenu){
         [NSUserDefaults.standardUserDefaults setInteger:zoomMenu.indexOfSelectedItem forKey:@"zoomSpeedLimit"];
         return;
@@ -326,6 +369,8 @@ static void installWindowControls(NSWindow *window){
         }
     }
     upperMode=profile.selectedSegment>=2;
+    track.composition.hasFace=false;
+    track.composition.offsetX=track.composition.offsetY=0;
     track.last=drive;track.zoomIntent=0;
 }
 - (void)protocolChanged:(id)sender{
@@ -387,6 +432,7 @@ static void installWindowControls(NSWindow *window){
     password.stringValue=@"";obsPassword.stringValue=@"";
     address.enabled=user.enabled=password.enabled=transport.enabled=YES;
     status.stringValue=@"Getrennt";info.stringValue=@"Suche inaktiv";stats.stringValue=@"Kein Signal";
+    [self updateFraming];
 }
 - (void)enable:(id)sender{
     if(armed){[self stop:sender];return;}
@@ -436,7 +482,7 @@ static void installWindowControls(NSWindow *window){
         if(obs.program){obs.program=NO;onAir.state=NSControlStateValueOff;obsStatus.stringValue=@"Bild zu alt · Live aus";}
         if(armed&&!probing)[self stop:nil];
         screen.found=NO;track=(Track){0};drive=(Drive){0};screen.needsDisplay=YES;
-        info.stringValue=@"Bild zu alt";
+        info.stringValue=@"Bild zu alt";[self updateFraming];
     }
     [self regieAt:now];
     if(armed && http){
@@ -471,6 +517,7 @@ static void installWindowControls(NSWindow *window){
             d.pan=MAX(-4,MIN(4,d.pan));d.tilt=MAX(-4,MIN(4,d.tilt));
         }
         BOOL query=probing,once=testing;
+        if(!query&&d.pan)track.composition.panUntil=now+.45;
         SonyHTTP *client=http;
         NSUInteger epoch=generation;
         busy=YES;nextStep=now+.21;
@@ -509,6 +556,7 @@ static void installWindowControls(NSWindow *window){
             d.pan=MAX(-4,MIN(4,d.pan));d.tilt=MAX(-4,MIN(4,d.tilt));
             if(d.pan||d.tilt)d.zoom=0;
         }
+        if(d.pan)track.composition.panUntil=now+.45;
         if(!sonyUpdate(&camera,d,now)){
             autoPTZ.state=NSControlStateValueOff;
             [self stop:nil];motorInfo.stringValue=[NSString stringWithFormat:@"VISCA · %d Pakete · %d",camera.rx,camera.err];return;
@@ -547,20 +595,34 @@ static void installWindowControls(NSWindow *window){
         while(!session.cancelled){
             @autoreleasepool {
                 __block int frames=0;
+                __block Background background={0};
+                __block double faceStamp=0;
                 int error=[session read:input tcp:tcp frame:^(CGImageRef img,double stamp){
                     frames++;
                     if(dispatch_semaphore_wait(self->slot,DISPATCH_TIME_NOW))return;
                     CGImageRetain(img);
                     dispatch_async(dispatch_get_main_queue(),^{
                         if(self->feed!=session){CGImageRelease(img);dispatch_semaphore_signal(self->slot);return;}
-                        int rev=self->revision;BOOL upper=self->profile.selectedSegment>=2;
+                        int rev=self->revision;NSInteger shot=self->profile.selectedSegment;
+                        BOOL upper=shot>=2, thirds=self->placement.selectedSegment==1;
                         dispatch_async(self->analysis,^{
                             @autoreleasepool{
                                 Box boxes[64];int n=detect(img,upper,boxes);
+                                FrameHints hints={0};
+                                if(thirds&&n>0)measureBackground(img,&background,boxes,n,stamp,&hints);
+                                else background.stamp=0;
+                                if((n>0&&(thirds||upper)&&stamp-faceStamp>=.105)||(n==0&&shot==3)){
+                                    measureFaces(img,&hints);faceStamp=stamp;
+                                }
+                                if(shot==3&&n==0&&hints.count==1&&hints.faces[0].h>.12){
+                                    // A close face can steer pan/tilt alone. Never infer zoom from it.
+                                    Face f=hints.faces[0];
+                                    boxes[n++]=(Box){f.x,f.y+.19,MIN(.96,f.w*2),.86,.8,true};
+                                }
                                 NSData *raw=[NSData dataWithBytes:boxes length:MAX(n,0)*sizeof(Box)];
                                 dispatch_async(dispatch_get_main_queue(),^{
                                     if(self->feed==session && self->revision==rev){
-                                        [self show:img boxes:raw count:n stamp:stamp];
+                                        [self show:img boxes:raw count:n stamp:stamp hints:hints];
                                     }
                                     CGImageRelease(img);dispatch_semaphore_signal(self->slot);
                                 });
@@ -575,6 +637,7 @@ static void installWindowControls(NSWindow *window){
                     self->stableSince=self->lastTarget=0;self->suggested=self->lostEvent=NO;
                     if(self->obs.connected)self->obsStatus.stringValue=@"OBS · Nur Vorschau";
                     [self stop:nil];self->track=(Track){0};self->screen.found=NO;self->screen.needsDisplay=YES;
+                    [self updateFraming];
                     if(!isLive){self->start.title=@"Schließen";self->status.stringValue=frames?@"Dateiende":@"Datei nicht lesbar";return;}
                     self->screen.photo=nil;self->latest=0;self->motors.enabled=self->trial.enabled=NO;self->info.stringValue=@"Kein Signal";
                     self->status.stringValue=[NSString stringWithFormat:@"RTSP nicht verfügbar (%d) · LAN-Zugriff und Adresse prüfen · Neuer Versuch …",error];
@@ -586,7 +649,7 @@ static void installWindowControls(NSWindow *window){
         }
     });
 }
-- (void)show:(CGImageRef)img boxes:(NSData *)boxes count:(int)n stamp:(double)stamp{
+- (void)show:(CGImageRef)img boxes:(NSData *)boxes count:(int)n stamp:(double)stamp hints:(FrameHints)hints{
     double now=clockNow(),age=now-stamp;
     screen.photo=[[NSImage alloc] initWithCGImage:img size:NSZeroSize];
     screen.needsDisplay=YES;latest=stamp;
@@ -594,13 +657,16 @@ static void installWindowControls(NSWindow *window){
         latest=0;stableSince=lastTarget=0;
         obs.program=NO;onAir.state=NSControlStateValueOff;
         if(obs.connected)obsStatus.stringValue=@"OBS · Nur Vorschau";
-        [self stop:nil];screen.found=NO;track=(Track){0};info.stringValue=@"Analyse pausiert";
+        [self stop:nil];screen.found=NO;track=(Track){0};info.stringValue=@"Analyse pausiert";[self updateFraming];
         status.stringValue=n<0?@"Vision nicht verfügbar · keine Fahrbefehle":@"Analysezeit zu hoch · keine Fahrbefehle";return;
     }
     BOOL expired=track.locked && stamp-track.seen>3.;
     if(expired && armed && !(http&&homeNumber&&obs.connected&&lastTarget))[self stop:nil];
     track.zoomLimit=(int)zoomMenu.indexOfSelectedItem;
-    drive=follow(&track,boxes.bytes,n,stamp,(int)profile.selectedSegment,(int)speed.selectedSegment,.08);
+    drive=followFrame(&track,boxes.bytes,n,stamp,(int)profile.selectedSegment,(int)speed.selectedSegment,.08,
+                      &hints,placement.selectedSegment==1);
+    screen.framing=track.composition;
+    [self updateFraming];
     screen.found=track.found;screen.locked=reliable(&track);screen.box=track.target;
     info.stringValue=track.found?[NSString stringWithFormat:@"%@ · %.0f %%",screen.locked?(track.target.partial?@"Oberkörper":@"Verfolgt"):@"Erfasse",track.target.h*100]:
                      track.locked?@"Ziel verdeckt":@"Suche …";

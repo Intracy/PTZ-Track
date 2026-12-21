@@ -24,6 +24,17 @@ Alternativ nach dem Klonen im Finder „Start.command“ doppelklicken. Der Star
 5. **Esc**, **Stopp** oder **PTZ anhalten** schalten die Automatik aus. Zum Fortsetzen „PTZ automatisch“ wieder anhaken oder bei grünem Rahmen manuell freigeben. Bereits gesendete Schwenk- und Neigeschritte laufen bis zur Zielposition. Der Zoom erhält einen separaten Stoppbefehl. Nach einem reinen Bildausfall startet die eingeschaltete Automatik mit einer frischen Zielbestätigung erneut. Bei einem Steuerfehler, Protokollwechsel, Preset-Abruf, **Position**, **Testschritt** oder **Zoom testen** bleibt die Automatik aus. Für diese Tests vorher den Haken entfernen. Videodateien lösen keine Fahrten aus.
 6. Nur vertrauenswürdige lokale Netze verwenden. Die Kamera-Protokolle sind hier unverschlüsselt. Zugangsdaten bleiben im laufenden Prozess. Die letzte RTSP-Adresse ohne Benutzerinfo und Query wird lokal in den Mac-Einstellungen gespeichert. Deshalb nie geheime Tokens in den Pfad schreiben. Nach der Probe die App beenden. Keine echten Adressen, Passwörter oder Aufnahmen einchecken.
 
+## Position und Blickraum
+
+Unter der Vorschau wählst du **Mitte** oder **Drittel**. Die Auswahl bleibt auf dem Mac gespeichert. Sie ist unabhängig von der Einstellungsgröße. „⅔“ bestimmt die gewünschte Körperhöhe. „Drittel“ bestimmt die horizontale Position.
+
+- **Mitte** hält den Bezugspunkt bei 50 % der Bildbreite.
+- **Drittel** gibt der Bewegung Vorrang. Bei Bewegung nach rechts liegt das Ziel auf dem linken Drittel (33 %), bei Bewegung nach links auf dem rechten Drittel (67 %). Im Stand schätzt Vision die Kopfwendung aus den Positionen von Augen und Nase. Die Augenrichtung allein wird nicht ausgewertet. Bei unklarer Richtung kehrt die Zielposition weich zur Mitte zurück. Bei breiten Nahaufnahmen begrenzt die App den Versatz, damit die Person im Bild bleibt.
+- **Weit und ⅔** orientieren sich an der Person. **Halb und Nah** beziehen die Position des zugeordneten Gesichts ein und nutzen den Oberkörper bei fehlenden Gesichtsmerkmalen. In Nah kann ein einzelnes großes Gesicht auch ohne Körpererkennung Schwenk und Neigung führen. Dann bleibt der Zoom gesperrt. Die App speichert keine Gesichtsmerkmale.
+- Der grüne Punkt zeigt den Bezugspunkt, die gestrichelte Linie die horizontale Zielposition. Kleine Abweichungen bleiben innerhalb der Totzone. Die App schätzt die Hintergrundbewegung außerhalb der erkannten Personen, damit ein eigener Schwenk möglichst keinen Seitenwechsel auslöst.
+
+Für eine reine Vorschau **Esc** drücken. Die angezeigten Sollwerte stehen auch dann zur Verfügung. Erst bei freigegebenem PTZ mit Kamera-Anmeldung setzt die App die Korrekturen über Sony CGI in echte Schwenk-, Neige- und Zoombewegungen um.
+
 ## Fenster auf dem Mac
 
 Rot oder ⌘W schließt das Hauptfenster und beendet die Kamera- und OBS-Verbindung. Gelb oder ⌘M minimiert das Fenster. Die Nachführung läuft dabei weiter. Grün oder Ctrl-⌘-F wechselt in den Vollbildmodus und zurück. Die Vorschau passt sich der Fenstergröße an. Über das Menü „Fenster“ lässt sich ein minimiertes Fenster zurückholen.

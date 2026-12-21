@@ -50,7 +50,75 @@ static int zoomSpeed(Track *t,Box b,int profile,int speed,double now,double ex,d
     return sign*rate;
 }
 
-Drive follow(Track *t,const Box *boxes,int count,double now,int profile,int speed,double anticipation){
+static bool fits(Face f,Box b,bool upper){
+    if(b.h<.06 || b.w<.01)return false;
+    double fromTop=(f.y-b.y)/b.h+.5;
+    return fabs(f.x-b.x)<b.w*.52 && fromTop>-.06 && fromTop<(upper?.52:.32)
+        && f.h<b.h*(upper?.85:.50);
+}
+
+// Only the face belonging unambiguously to the locked subject may steer framing.
+static void compose(Track *t,const Box *boxes,int count,int idx,const FrameHints *h,
+                    bool thirds,int profile,double now,double dt,double dx){
+    Composition *c=&t->composition;
+    Box b=boxes[idx];
+    bool upper=profile>=2 || b.partial;
+    if(h && h->sampled){
+        const Face *match=NULL;
+        for(int i=0;i<h->count;i++){
+            Face f=h->faces[i];
+            if(!fits(f,b,upper))continue;
+            if(match){match=NULL;break;}
+            match=&h->faces[i];
+            for(int j=0;j<count;j++){
+                if(j!=idx && boxes[j].score>=.42 && fits(f,boxes[j],upper)){
+                    match=NULL;break;
+                }
+            }
+            if(!match)break;
+        }
+        int look=match?match->look:0;
+        if(match){
+            c->faceX=match->x-b.x;c->faceY=match->y-b.y;
+            c->faceTime=now;c->hasFace=true;
+        }
+        if(look!=c->pendingLook || !match){
+            c->pendingLook=look;c->lookSince=now;
+        }else if(look && now-c->lookSince>=.30){
+            c->look=look;c->lookUntil=now+.65;
+        }
+    }
+    if(now-c->faceTime>.32){c->hasFace=false;c->pendingLook=0;}
+    bool useFace=upper&&c->hasFace;
+    double alpha=1-exp(-dt/.16);
+    c->offsetX+=alpha*((useFace?clip(c->faceX,.16):0)-c->offsetX);
+    c->offsetY+=alpha*((useFace?clip(c->faceY+.19,.09):0)-c->offsetY);
+    c->aimX=b.x+c->offsetX;c->aimY=b.y+c->offsetY;
+
+    // Subtract the measured motion of the background. When texture is missing,
+    // avoid treating a corrective camera pan as a change of walking direction.
+    bool known=h&&h->backgroundKnown;
+    double velocity=known?(dx-h->backgroundDx)/dt:(now<c->panUntil?0:dx/dt);
+    c->motion+=(1-exp(-dt/.19))*(clip(velocity,.80)-c->motion);
+    int walk=c->motion>.065?1:c->motion<-.065?-1:0;
+    if(walk!=c->pendingWalk){c->pendingWalk=walk;c->walkSince=now;}
+    if(walk && now-c->walkSince>=.17){
+        c->walking=walk;c->walkingUntil=now+.78;
+    }
+    c->thirds=thirds;
+    c->direction=!thirds?0:now<c->walkingUntil?c->walking:now<c->lookUntil?c->look:0;
+    // A rightward subject belongs on the left third. Reduce the shift if a
+    // wide close-up would otherwise lose the back of the head or shoulders.
+    double margin=fmin(.5,t->target.w*.5+.035);
+    double desired=.5-c->direction/6.;
+    if(c->direction>0)desired=fmin(.5,fmax(desired,margin+c->offsetX));
+    if(c->direction<0)desired=fmax(.5,fmin(desired,1-margin+c->offsetX));
+    if(!c->anchor)c->anchor=.5;
+    c->anchor+=clip(desired-c->anchor,.32*dt);
+}
+
+Drive followFrame(Track *t,const Box *boxes,int count,double now,int profile,int speed,double anticipation,
+                  const FrameHints *hints,bool thirds){
     if(t->active && now-t->seen>(t->locked?3.0:0.35))*t=(Track){.zoomLimit=t->zoomLimit};
     double dt=fmax(0.001,now-t->seen);
     int idx=-1;
@@ -77,7 +145,14 @@ Drive follow(Track *t,const Box *boxes,int count,double now,int profile,int spee
     if(!t->hits || dt>.15){
         t->first=now;t->hits=0;
         t->vx=t->vy=0;
+        // Keep the side across a blink, never transfer it to a new target.
+        if(!t->locked || dt>.4)t->composition=(Composition){.panUntil=t->composition.panUntil};
+        else{
+            t->composition.motion=0;
+            t->composition.pendingWalk=t->composition.pendingLook=0;
+        }
     }
+    double dx=t->hits?b.x-t->target.x:0;
     if(!t->active){
         t->active=true;t->target=b;
     }else{
@@ -93,18 +168,24 @@ Drive follow(Track *t,const Box *boxes,int count,double now,int profile,int spee
                         t->target.h+a*(b.h-t->target.h),b.score,b.partial};
     }
     t->seen=now;t->found=true;
+    compose(t,boxes,count,idx,hints,thirds,profile,now,dt,dx);
     if(t->hits<3)t->hits++;
     if(!reliable(t))return hold(t);
     t->locked=true;
+    if(b.partial){t->last.zoom=0;t->zoomIntent=0;}
     if(now-t->moved<.09)return t->last;
     t->moved=now;
     // Vision whole-body mode for 0/1, upper-body coordinates for 2/3.
-    double lead=clip(t->vx*.22,.08);
+    Composition *c=&t->composition;
     double ahead=fmin(.20,fmax(0,anticipation));
-    double ex=b.x-.5+lead+t->vx*ahead;
-    double ey=b.y-(profile==2?.46:.48)+t->vy*ahead;
+    double ex=c->aimX-c->anchor+t->vx*ahead;
+    double ey=c->aimY-(profile==2?.46:.48)+t->vy*ahead;
     double dead[]={.07,.05,.035};
     Drive d={axis(ex,dead[speed],speed,t->last.pan),axis(ey,dead[speed]*.8,speed,t->last.tilt),0};
     d.zoom=zoomSpeed(t,b,profile,speed,now,ex,ey);
     return t->last=d;
+}
+
+Drive follow(Track *t,const Box *boxes,int count,double now,int profile,int speed,double anticipation){
+    return followFrame(t,boxes,count,now,profile,speed,anticipation,NULL,false);
 }
