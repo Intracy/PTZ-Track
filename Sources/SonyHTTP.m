@@ -9,6 +9,19 @@ static size_t appendChunk(char *ptr,size_t size,size_t n,void *buffer){
     return size*n;
 }
 @implementation SonyHTTP
+- (NSString *)movePanTilt:(Drive)d{
+    if(d.pan < -7 || d.pan > 7 || d.tilt < -7 || d.tilt > 7)return @"PT-Tempo ungültig";
+    NSString *path=@"command/ptzf.cgi?Move=stop,pantilt";
+    if(d.pan||d.tilt){
+        NSString *horizontal=d.pan>0?@"right":@"left";
+        NSString *vertical=d.tilt>0?@"down":@"up";
+        NSString *direction=!d.pan?vertical:!d.tilt?horizontal:
+            [NSString stringWithFormat:@"%@-%@",vertical,horizontal];
+        path=[NSString stringWithFormat:@"command/ptzf.cgi?Move=%@,%d",
+              direction,MAX(abs(d.pan),abs(d.tilt))];
+    }
+    return [self sendPath:path position:NO timeout:300];
+}
 - (NSString *)moveZoom:(int)speed{
     if(speed < -7 || speed > 7)return @"Zoomtempo ungültig";
     NSString *path=speed==0?@"command/ptzf.cgi?Move=stop,zoom":
@@ -20,10 +33,10 @@ static size_t appendChunk(char *ptr,size_t size,size_t n,void *buffer){
     if(self.recall>=1 && self.recall<=256){
         path=[NSString stringWithFormat:@"command/presetposition.cgi?PresetCall=%d,10",self.recall];
     }else if(!position){
-        // Zoom is dispatched separately, including during a pan or tilt.
+        // A manual test step must remain finite even if the network fails.
         if(d.pan||d.tilt){
             int x=MAX(-48,MIN(48,6*d.pan)),y=MAX(-36,MIN(36,-6*d.tilt));
-            path=[NSString stringWithFormat:@"command/ptzf.cgi?RelativePanTilt=%04x,%04x,10",x&65535,y&65535];
+            path=[NSString stringWithFormat:@"command/ptzf.cgi?RelativePanTilt=%04x,%04x,3",x&65535,y&65535];
         }else return @"Ruhe";
     }
     return [self sendPath:path position:position timeout:900];

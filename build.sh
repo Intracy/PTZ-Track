@@ -13,7 +13,7 @@ build() {
       $(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale)
 }
 if [[ "${1:-}" = auto-test ]]; then
-    build Tests/AutoPTZ.m Sources/Regie.m Sources/ZoomMotor.m Sources/VISCA.c -o .build/auto-test
+    build Tests/AutoPTZ.m Sources/Regie.m Sources/ContinuousMotor.m Sources/VISCA.c -o .build/auto-test
     exit 0
 fi
 if [[ "${1:-}" = decode ]]; then
@@ -27,6 +27,6 @@ fi
 app="PTZ-Track.app"
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
-build Sources/Main.m Sources/Regie.m Sources/ZoomMotor.m Sources/SonyHTTP.m Sources/VISCA.c -lcurl -o "$app/Contents/MacOS/PTZTrack"
+build Sources/Main.m Sources/Regie.m Sources/ContinuousMotor.m Sources/SonyHTTP.m Sources/VISCA.c -lcurl -o "$app/Contents/MacOS/PTZTrack"
 codesign --force --sign - "$app"
 if [[ "${1:-}" = run ]]; then open "$app"; fi

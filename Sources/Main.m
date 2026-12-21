@@ -3,7 +3,7 @@
 #import "Detect.h"
 #import "VISCA.h"
 #import "SonyHTTP.h"
-#import "ZoomMotor.h"
+#import "ContinuousMotor.h"
 #import "Regie.h"
 #include <libavutil/error.h>
 
@@ -97,7 +97,7 @@ static void installWindowControls(NSWindow *window){
     NSTextField *framingInfo;
     NSPopUpButton *zoomMenu;
     NSButton *zoomTest;
-    ZoomMotor *zoomMotor;
+    ContinuousMotor *zoomMotor,*headMotor;
     BOOL testingZoom;
     NSButton *start,*motors,*trial,*probe,*autoPTZ;
     Feed *feed;
@@ -357,7 +357,9 @@ static void installWindowControls(NSWindow *window){
         return;
     }
     if(sender==speed)return;
-    [zoomMotor drive:0 until:0];
+    [headMotor drive:(Drive){0} until:0];
+    [zoomMotor drive:(Drive){0} until:0];
+    track.horizontal=track.vertical=(AxisFilter){0};
     revision++;drive=(Drive){0};
     if(sender==profile && track.active){
         // Keep the horizontal target when switching between whole and upper body.
@@ -404,8 +406,12 @@ static void installWindowControls(NSWindow *window){
     [self enable:autoPTZ];
 }
 - (void)stop:(id)sender{
+    [headMotor drive:(Drive){0} until:0];
+    [zoomMotor drive:(Drive){0} until:0];
+    [headMotor shutdown];
     [zoomMotor shutdown];
-    NSString *fault=zoomMotor.fault;
+    NSString *fault=headMotor.fault?:zoomMotor.fault;
+    headMotor=nil;
     zoomMotor=nil;testingZoom=NO;
     if(fault)autoPTZ.state=NSControlStateValueOff;
     returnPending=NO;generation++;http=nil;backend.enabled=YES;
@@ -416,6 +422,7 @@ static void installWindowControls(NSWindow *window){
         if(obs.connected)obsStatus.stringValue=@"OBS · Nur Vorschau";
     }
     armed=NO;testing=NO;probing=NO;drive=(Drive){0};track.last=drive;track.zoomIntent=0;
+    track.horizontal=track.vertical=(AxisFilter){0};
     user.enabled=password.enabled=YES;
     motors.title=@"PTZ freigeben";motorInfo.stringValue=autoPTZ.state?@"Auto · Warte auf Ziel":@"Nur Bildanalyse";
     if(fault)motorInfo.stringValue=fault;
@@ -441,8 +448,11 @@ static void installWindowControls(NSWindow *window){
     if(sender!=probe&&sender!=zoomTest&&!reliable(&track))return;
     // A diagnostic action must never turn into continuous motion on completion.
     if(sender==probe||sender==trial||sender==zoomTest)autoPTZ.state=NSControlStateValueOff;
-    // Preview may already be at full speed. Always start the real lens at 1.
+    // The preview may already be at full speed. Arm each axis from rest.
     if(sender!=trial){
+        drive.pan=track.last.pan=(drive.pan>0)-(drive.pan<0);
+        drive.tilt=track.last.tilt=(drive.tilt>0)-(drive.tilt<0);
+        track.horizontal.changed=track.vertical.changed=clockNow();
         track.last.zoom=drive.zoom=0;
         track.zoomIntent=0;
     }
@@ -454,7 +464,8 @@ static void installWindowControls(NSWindow *window){
         generation++;nextStep=0;
         testingZoom=sender==zoomTest;
         probing=sender==probe;testing=sender==trial||testingZoom;trialEnd=clockNow()+(testingZoom?1.2:1);
-        if(!probing)zoomMotor=[[ZoomMotor alloc] initWithCamera:http];
+        if(!probing)zoomMotor=[[ContinuousMotor alloc] initWithCamera:http group:Lens];
+        if(!probing&&!testing)headMotor=[[ContinuousMotor alloc] initWithCamera:http group:PanTilt];
         armed=YES;motors.title=@"PTZ anhalten";backend.enabled=NO;
         user.enabled=password.enabled=NO;
         motorInfo.stringValue=probing?@"Frage Position ab …":@"Sony CGI aktiv";
@@ -486,9 +497,9 @@ static void installWindowControls(NSWindow *window){
     }
     [self regieAt:now];
     if(armed && http){
-        if(zoomMotor.fault){[self stop:nil];return;}
+        if(headMotor.fault||zoomMotor.fault){[self stop:nil];return;}
         if(testing && now>=trialEnd){
-            ZoomMotor *motor=zoomMotor;
+            ContinuousMotor *motor=zoomMotor;
             [self stop:nil];
             if(!motor.fault)motorInfo.stringValue=@"Test beendet";
             return;
@@ -496,18 +507,22 @@ static void installWindowControls(NSWindow *window){
         if(testingZoom){
             int limit=zoomCeiling((int)zoomMenu.indexOfSelectedItem,(int)speed.selectedSegment);
             int level=MIN(limit,1+(int)(MIN(1.2-(trialEnd-now),trialEnd-now)/.18));
-            [zoomMotor drive:level until:MIN(trialEnd,latest+.25)];
+            [zoomMotor drive:(Drive){0,0,level} until:MIN(trialEnd,latest+.25)];
             motorInfo.stringValue=[NSString stringWithFormat:@"Zoomtest · Stufe %d",level];
             return;
         }
         if(!testing&&!probing){
-            [zoomMotor drive:drive.zoom until:latest+.25];
+            Drive correction=reliable(&track)?drive:(Drive){0};
+            if(correction.pan)track.composition.panUntil=now+.45;
+            [headMotor drive:correction until:latest+.25];
+            [zoomMotor drive:correction until:latest+.25];
+            return;
         }
         if(busy||now<nextStep)return;
         Drive d=drive;
         if(!probing&&!d.pan&&!d.tilt){
             if(testing&&d.zoom){
-                [zoomMotor drive:d.zoom>0?1:-1 until:now+.18];
+                [zoomMotor drive:(Drive){0,0,d.zoom>0?1:-1} until:now+.18];
                 trialEnd=now+.18;nextStep=trialEnd;
             }
             return;

@@ -5,4 +5,5 @@
 @property(copy) NSString *ip,*user,*password;
 - (NSString *)request:(Drive)drive position:(BOOL)position;
 - (NSString *)moveZoom:(int)speed;
+- (NSString *)movePanTilt:(Drive)drive;
 @end

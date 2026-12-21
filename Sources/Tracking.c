@@ -3,14 +3,65 @@
 #include <stdlib.h>
 
 static double clip(double x,double m){return fmax(-m,fmin(m,x));}
-static int axis(double error,double zone,int speed,int prev){
-    if(fabs(error)<zone || error*prev<0)return 0;
-    double gain[]={12,21,30};
-    int target=(error<0?-1:1)*(1+(int)((fabs(error)-zone)*gain[speed]));
-    int step=speed==2?2:1;
-    return (int)clip(prev+clip(target-prev,step),speed==0?4:speed==1?7:10);
+static void filterAxis(AxisFilter *a,double error,double dt,int speed){
+    const double tau[]={.145,.100,.065};
+    if(!a->initialized){a->error=error;a->initialized=true;}
+    else a->error+=(1-exp(-dt/tau[speed]))*(error-a->error);
+}
+
+static int axis(AxisFilter *a,double raw,double velocity,double zone,int speed,int profile,int prev,double now){
+    // Distinct start and stop thresholds prevent tiny changes from pulsing the motor.
+    const double acceleration[]={.22,.15,.09};
+    const double gain[]={11,17,22};
+    const int limits[]={3,5,7};
+    int limit=limits[speed]-(profile==3?(speed==0?1:2):profile==2?1:0);
+    int sign=a->error<0?-1:1;
+    double distance=fabs(a->error),elapsed=now-a->changed;
+    int rate=abs(prev);
+    if(a->direction && now-a->changed<.32){
+        double approach=-a->direction*velocity;
+        if(approach>a->response)a->response=approach;
+    }
+    if(!prev){
+        if(distance<zone || raw*sign<zone*.70 || (a->changed && elapsed<.32 && distance<.17))return 0;
+        // At long focal lengths, even the lowest speed can carry the subject
+        // across the entire dead band before the next image arrives. Bound a
+        // small return correction by the observed response to the last move.
+        a->trimTime=(sign!=a->direction && elapsed<1.2 && distance<.16 && a->response>.20)
+            ?fmax(.09,(distance-zone*.28)/a->response-.04):0;
+        a->direction=sign;a->response=0;
+        a->started=a->changed=now;return sign;
+    }
+    // Stop immediately on crossing the subject. When approaching, use the
+    // leading measurement to brake before the slower filter settles.
+    double ahead=raw*(prev<0?-1:1);
+    if(a->trimTime && now-a->started>=a->trimTime && ahead<.16){a->changed=now;return 0;}
+    if(ahead<=0 || sign*prev<0){a->changed=now;return 0;}
+    double closing=fmax(0,velocity*(prev<0?1:-1));
+    double remaining=fmin(distance,ahead+.012)-fmin(.11,.15*closing);
+    if(remaining<zone*.51){a->changed=now;return 0;}
+    double demand=1+(remaining-zone)*gain[speed];
+    if(rate>1 && (rate>limit || demand<rate-.28) && elapsed>=.085){
+        rate--;a->changed=now;
+    }else if(rate<limit && demand>rate+.75 && elapsed>=acceleration[speed] &&
+             (!a->trimTime || ahead>=.16) && (profile<2 || now-a->started>=.20 || ahead>.22)){
+        rate++;a->changed=now;
+    }
+    return sign*rate;
+}
+
+Drive sonyVector(Drive desired,Drive previous){
+    int x=abs(desired.pan),y=abs(desired.tilt);
+    int signX=(desired.pan>0)-(desired.pan<0),signY=(desired.tilt>0)-(desired.tilt<0);
+    bool diagonal=previous.pan && previous.tilt;
+    double ratio=diagonal?.52:.76;
+    if(x<y*ratio)return (Drive){0,desired.tilt,0};
+    if(y<x*ratio)return (Drive){desired.pan,0,0};
+    int rate=x<y?x:y;
+    return (Drive){signX*rate,signY*rate,0};
 }
 static Drive hold(Track *t){
+    t->horizontal=t->vertical=(AxisFilter){0};
     t->last=(Drive){0};
     t->zoomIntent=0;t->heightRate=0;
     return t->last;
@@ -173,15 +224,19 @@ Drive followFrame(Track *t,const Box *boxes,int count,double now,int profile,int
     if(!reliable(t))return hold(t);
     t->locked=true;
     if(b.partial){t->last.zoom=0;t->zoomIntent=0;}
-    if(now-t->moved<.09)return t->last;
-    t->moved=now;
     // Vision whole-body mode for 0/1, upper-body coordinates for 2/3.
     Composition *c=&t->composition;
     double ahead=fmin(.20,fmax(0,anticipation));
     double ex=c->aimX-c->anchor+t->vx*ahead;
     double ey=c->aimY-(profile==2?.46:.48)+t->vy*ahead;
+    filterAxis(&t->horizontal,ex,dt,speed);
+    filterAxis(&t->vertical,ey,dt,speed);
+    if(now-t->moved<.09)return t->last;
+    t->moved=now;
     double dead[]={.07,.05,.035};
-    Drive d={axis(ex,dead[speed],speed,t->last.pan),axis(ey,dead[speed]*.8,speed,t->last.tilt),0};
+    double floor=profile==3?.052:profile==2?.042:0;
+    Drive d={axis(&t->horizontal,ex,t->vx,fmax(dead[speed],floor),speed,profile,t->last.pan,now),
+             axis(&t->vertical,ey,t->vy,fmax(dead[speed]*.8,floor),speed,profile,t->last.tilt,now),0};
     d.zoom=zoomSpeed(t,b,profile,speed,now,ex,ey);
     return t->last=d;
 }

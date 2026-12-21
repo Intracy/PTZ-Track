@@ -11,6 +11,10 @@ clang -std=c11 -Wall -Wextra -Werror -ISources Tests/Zoom.c Sources/Tracking.c -
 .build/zoom
 clang -fobjc-arc -Wall -ISources -framework Foundation Tests/Regie.m Sources/Regie.m -o .build/obs-test
 .build/obs-test
+clang -std=c11 -O2 -Wall -Wextra -Werror -ISources Tests/Head.c Sources/Tracking.c -o .build/head
+.build/head
+clang -fobjc-arc -Wall -ISources -framework Foundation Tests/Commands.m Sources/SonyHTTP.m -lcurl -o .build/commands
+.build/commands
 bash build.sh auto-test
 .build/auto-test
 bash build.sh decode

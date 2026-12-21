@@ -16,13 +16,23 @@ typedef struct {
     bool hasFace,thirds;
 } Composition;
 typedef struct {
+    double error,changed,started,response,trimTime;
+    int direction;
+    bool initialized;
+} AxisFilter;
+typedef struct {
     Box target;
     double seen, first, vx, vy, zoomSince, moved, heightRate, zoomChanged;
     bool active, locked, found;
     int zoomIntent, hits, zoomLimit;
     Drive last;
     Composition composition;
+    AxisFilter horizontal,vertical;
 } Track;
+
+// CGI has one shared speed and eight directions. Suppress small cross-axis
+// corrections and retain the current diagonal through quantization noise.
+Drive sonyVector(Drive desired,Drive previous);
 
 // 0 follows the motion profile. A manual setting overrides zoom alone.
 static inline int zoomCeiling(int setting,int speed){
